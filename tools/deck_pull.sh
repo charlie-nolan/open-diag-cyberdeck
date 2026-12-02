@@ -33,9 +33,10 @@ if [ $ALL = 1 ]; then
     need=$(ssh "$PC" "cd $R/kb && du -cb ${EXTRA[*]/%/.db} 2>/dev/null | tail -1 | cut -f1")
     echo "--all-makes: ${#EXTRA[@]} makes, $(( ${need:-0} / 1000000000 )) GB (deck has $(df -h --output=avail "$L" | tail -1 | tr -d ' ') free)"
 fi
+SSH_OPTS="ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
 mkdir -p "$L/kb/community" "$L/tools"
 pull() {
-    rsync -a --partial --ignore-missing-args --info=progress2,name1 -e ssh "$PC:$R/$1" "$2"
+    rsync -a --partial --ignore-missing-args --info=progress2,name1 -e "$SSH_OPTS" "$PC:$R/$1" "$2"
 }
 
 echo "== app, parts lookup, teamdeck (deck-side config.json kept)"
@@ -61,7 +62,7 @@ fi
 make_files() {
     local m=$1
     if being_built "$m"; then SKIPPED+=("$m"); echo "   skip $m: the PC is still building it"; return 1; fi
-    pull "kb/$m.db" "$L/kb/"; pull "kb/$m.threads.db" "$L/kb/"; pull "${m}_diag.db" "$L/"
+    pull "kb/$m.db" "$L/kb/"; pull "kb/$m.ann.db" "$L/kb/"; pull "kb/$m.threads.db" "$L/kb/"; pull "${m}_diag.db" "$L/"
 }
 
 echo "== Subaru: manuals + CHARM + NHTSA complaints/TSBs/recalls + forum fixes + baked cards (all in subaru.db)"
@@ -75,7 +76,7 @@ echo "== general car knowledge, VIN and ECU-id tables"
 for f in general.db vin.db romid.db; do pull "kb/$f" "$L/kb/"; done
 
 echo "== extracted community reports (only the makes that have them)"
-rsync -a --ignore-missing-args -e ssh --include '*.community.db' --exclude '*' "$PC:$R/kb/community/" "$L/kb/community/"
+rsync -a --ignore-missing-args --info=progress2,name1 -e "$SSH_OPTS" --include '*.community.db' --exclude '*' "$PC:$R/kb/community/" "$L/kb/community/"
 
 for m in "${EXTRA[@]}"; do
     echo "== $m"

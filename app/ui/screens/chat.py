@@ -8,7 +8,7 @@ import theme as T
 from PyQt6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget
 from ui_fit import ReflowRow
 from ui.config import CFG
-from ui.prompts import CHAT_STYLE
+from ui import prompts
 from ui.context import PAGE, focus_specs, fsm_hits, squeeze
 from ui.workers import ChartWorker
 
@@ -155,7 +155,7 @@ class ChatScreen:
         if low.startswith(("/question ", "/q ")):
             q = msg.split(" ", 1)[1]
             self._say(self.txt_chat, "", T.FOREST_TEXT, who="Deck")
-            self._run("fast", f"Answer briefly and factually. No speculation.\n\nQUESTION: {q}", self.txt_chat,
+            self._run("fast", prompts.quick_question_prompt(q), self.txt_chat,
                       lambda t: None, keep_history=False)
             return
         if low.startswith("/"):
@@ -184,20 +184,7 @@ class ChatScreen:
             if dc and dc != getattr(self, "_shown_dc", ""):
                 self._shown_dc = dc
                 self._say(self.txt_chat, dc, T.AMBER)
-            prompt = ((f"{dc}\n\n" if dc else "") +
-                      f"CASE:\n{self.session.case_summary()}\n\nFSM DATA (the [MANUAL DIAGNOSTIC PROCEDURE] and [DTC] "
-                      "entries are the manual's diagnostic tree for this car's codes: use it as your guide to where the "
-                      "mechanic is and what to check next, from what's already been checked. Manual text comes first "
-                      "and wins; [REPORTED CAUSES] and [COMMUNITY REPORTS] are fixes owners confirmed on real cars, "
-                      "a secondary hint, never a spec or a step):\n"
-                      f"{ctx or '(none)'}\n\n"
-                      + ("CONVERSATION SO FAR:\n" + "\n".join(hist) + "\n\n" if hist else "")
-                      + f"Mechanic: {msg}\n"
-                      "(If the mechanic puts forward a cause of their own, weigh it on the evidence: what in the case "
-                      "fits it, what doesn't, and the quickest test that would confirm or clear it, from the manual's "
-                      "pages for that part when there are any. Not being on the diagnostic tree is no reason to set it "
-                      "aside: the tree only covers what the computer can detect. Don't agree just because they said it "
-                      "either.)\n" + CHAT_STYLE)
+            prompt = prompts.chat_prompt(self.session.case_summary(), ctx, msg, hist_lines=hist, dc=dc)
             role = "deep" if CFG.get("chat_model", "fast") == "deep" and "deep" not in CFG.get("stand_in", {}) else "fast"
             if self.mgr.home and not self.mgr.pc_why:
                 role = "fast"
@@ -214,27 +201,17 @@ class ChatScreen:
         self._lookup(f"{anchor} {recent} {msg}".strip(), 5000, go, scraped=True, verified_only=True)
 
     def act_debate(self, question):
-        """The competing explanations weighed against the same evidence (no role-played sides; 10-25),
-        on the fast model. One-off: not added to chat memory."""
+        """The competing explanations weighed against the same evidence (no role-played sides).
+        Defaults to the deep model (configurable via debate_model). One-off: not added to chat memory."""
         case = self.session.case_summary()
         asked = bool(question)
         question = question or "What is causing the symptoms in this case?"
 
         def go(ctx):
-            prompt = (f"CASE:\n{case}\n\nFSM DATA:\n{ctx or '(none)'}\n\n" +
-                      (f"THE MECHANIC'S QUESTION (debate exactly this, using the case as evidence): {question}\n\n"
-                       if asked else f"QUESTION: {question}\n\n") +
-                      "Weigh the competing explanations against each other. If the question names ideas, those are "
-                      "the explanations; otherwise use the 2 or 3 the evidence supports best. No characters or "
-                      "personas: argue the ideas themselves, using only the case, live data and manual text above, "
-                      "and quote the actual numbers.\n"
-                      "For each explanation: IDEA (one line), FOR (the evidence that fits it), AGAINST (evidence that "
-                      "doesn't fit, including anything listed as verified good), COST (rough effort or parts if it's "
-                      "right).\n"
-                      "Then WHAT SETTLES IT: the one test that tells them apart, and what each result means.\n"
-                      "Do not pick a winner. Keep each explanation under 100 words.")
+            prompt = prompts.debate_prompt(case, ctx, question, asked=asked)
+            role = CFG.get("debate_model", "deep")
             self._say(self.txt_chat, "", T.AMBER, who="Debate")
-            self._run("fast", prompt, self.txt_chat, self._debate_done, keep_history=False)
+            self._run(role, prompt, self.txt_chat, self._debate_done, keep_history=False)
 
         self._lookup(case + " " + question, 4500, go)
 
