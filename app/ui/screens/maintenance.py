@@ -13,6 +13,7 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QPushButton, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from ui.config import CFG, PS
+from ui import prompts
 from ui.context import PAGE, fsm_hits, log_caught
 
 
@@ -329,27 +330,20 @@ class MaintenanceScreen:
         self._run(role, prompt, self.txt_chat, lambda t: None, keep_history=False)
 
     def act_wildcard(self, question):
-        """Dr. House mode: 5 unlikely-but-possible causes, high temperature. SAVE WILDCARD keeps them as long shots."""
+        """Speculative mode: 5 unlikely-but-possible causes grounded in manual/forum sources. SAVE WILDCARD keeps them as long shots."""
         case = self.session.case_summary()
         q = question or "What else could this be?"
         forum = getattr(self.retriever, "knowledge", lambda *a, **k: [])(case + " " + q, k=3)
         rejected = self._rejected_causes()
-        prompt = (f"CASE:\n{case}\n\nFORUM FIXES (other owners, unverified):\n" + ("\n\n".join(forum) or "(none)") +
-                  ("\n\nCAUSES REJECTED BY THE CARD'S SOURCE CHECK (and why; unproven, may still be worth a "
-                   "thought):\n" + "\n".join(rejected) if rejected else "") +
-                  f"\n\nQUESTION: {q}\n\n"
-                  "You are a brilliant, contrarian diagnostician in the style of Dr. House. Ignore the obvious answer. "
-                  "Give exactly 5 unlikely but physically possible causes that fit these symptoms and numbers, "
-                  "including odd interactions and things a tired mechanic would miss. For each: the cause in one "
-                  "line, the clue in the case that points to it, and a cheap test to rule it in or out. "
-                  "Never contradict anything listed as verified good.")
+        ctx = "[FORUM FIXES (other owners, unverified)]\n" + ("\n\n".join(forum) or "(none)")
+        prompt = prompts.wildcard_prompt(case, ctx, q, rejected=rejected)
         self._say(self.txt_chat, "", T.PURPLE_TEXT, who="Wildcard (speculative)")
         def done(t):
             if "[LLM error" not in t:
                 self.last_wildcard = t.strip()
             self._say(self.txt_chat, "  (not saved: tap SAVE WILDCARD to add these to the case as long shots)",
                       T.MUTED)
-        self._run("deep", prompt, self.txt_chat, done, keep_history=False, temperature=0.85)
+        self._run("deep", prompt, self.txt_chat, done, keep_history=False, temperature=0.7)
 
     def _debate_done(self, text):
         self.last_debate = text

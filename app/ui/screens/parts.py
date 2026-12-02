@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QTextEdit, QVBoxLayout, QWidget)
 from vehicle_id import MAKES
 from ui.config import CFG, PS, PSQR, PSSHEET, PS_DIR, is_part_number
+from ui import prompts
 from ui.context import focus_specs, fsm_hits, kb_status, repair_from_verdict, spaced
 from ui.widgets import Bubbles, Field
 
@@ -60,11 +61,7 @@ class RepairPartsScreen:
         if not hits:
             self._say(self.txt_sop, "(none)")
         self._say(self.txt_sop, "=== PROCEDURE (deep model, from the sources above) ===", T.TEXT)
-        prompt = (f"REPAIR: {job}\n\n" + (f"VERDICT:\n{verdict}\n\n" if verdict and not self.bub_repair.text() else "") +
-                  "FSM EXCERPTS:\n" + "\n\n".join(fsm) + "\n\nSPECS:\n" + "\n".join(specs) +
-                  "\n\nWrite a numbered shop procedure: tools, removal, cleaning/inspection, installation, "
-                  "torque sequence, verification. Only use torque values listed under SPECS; where one is "
-                  "missing write 'see FSM'. Mark any UNVERIFIED spec as such.")
+        prompt = prompts.sop_prompt(job, fsm, specs, verdict=(verdict if verdict and not self.bub_repair.text() else ""))
         self._say(self.txt_sop, "")
         self._run("deep", prompt, self.txt_sop, lambda t: None)
 
