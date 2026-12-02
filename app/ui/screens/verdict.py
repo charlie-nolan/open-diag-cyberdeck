@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QCheckBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 from ui_fit import ReflowRow
 from ui.config import CFG, PS
+from ui import prompts
 from ui.context import (
     OPINION_FIELDS, PAGE, cited_pages, focus_specs, fsm_hits, log_caught, part_from_job, parts_from_job,
     repair_from_verdict)
@@ -75,12 +76,18 @@ class VerdictScreen:
         return sanity_check.block(self._data_flags())
 
     def _steps_mode(self):
-        """Final Diagnosis in short steps? Config "verdict_steps": true/false, or "auto": on for local models
-        (Ollama on the PC, RKLLM on the deck), off for API backends and team mode, which follow the long prompt."""
+        """Final Diagnosis in short steps? Config "verdict_steps": true/false, or "auto": off for API/team backends
+        and fine-tuned '-Diag' deck models (which run fast 1-shot verdicts), on for stock un-tuned local models."""
         v = CFG.get("verdict_steps", "auto")
         if v != "auto":
             return bool(v)
-        return type(self.mgr).__name__ == "ModelManager" and getattr(self.mgr, "backend", "") not in ("claude", "openai", "cli")
+        if type(self.mgr).__name__ != "ModelManager" or getattr(self.mgr, "backend", "") in ("claude", "openai", "cli"):
+            return False
+        on_pc = bool(getattr(self.mgr, "home", False)) and not getattr(self.mgr, "pc_why", None)
+        active = CFG.get("home_deep", "") if on_pc else CFG.get("deep_model", "")
+        if "-diag" in (active or "").lower():
+            return False
+        return True
 
     def act_verdict(self):
         if self._busy():
@@ -110,59 +117,11 @@ class VerdictScreen:
         steps = self._steps_mode() and not self.chk_think.isChecked()
 
         def go(ctx):
-            prompt = (f"{top}CASE:\n{case1}\n\nFSM DATA:\n{ctx or '(none)'}\n\n"
-                      "Write a ranked work plan for this car. Cover every code in the case.\n"
-                      f"- Up to {most} ISSUES, only as many as the evidence supports; one is right when one cause "
-                      "explains everything. Separate faults (or a second part that also has to be bought) are separate "
-                      "issues.\n"
-                      "- Order: rank by the evidence. When two causes fit the evidence equally well, the one with the "
-                      "cheaper or quicker test goes first. Say why each one sits where it does.\n"
-                      "- Every idea the mechanic states in their notes gets its own issue with the evidence for and "
-                      "against it, even if you rank it low.\n"
-                      "- A part they say they replaced or checked is never issue 1. List it last, as a recheck, only "
-                      "if the evidence still points at it, and say why.\n"
-                      "- [REPORTED CAUSES] and [COMMUNITY REPORTS] are supporting evidence, ranked below the manual: an "
-                      "owner-reported cause is never ISSUE 1 unless the manual's procedure or the case's own readings "
-                      "point there too, and then cite that step or reading.\n"
-                      + ("- Don't build an issue on a reading, code or part the DATA CHECK above flags.\n"
-                         if flagged else "")
-                      + ("- If the evidence is too thin to rank causes (or the readings it would rest on are flagged "
-                         "above), don't guess: write only\nNEEDS MORE DATA: <one line: what is missing>\nTEST: <a test "
-                         "or reading to get, and what each result would mean> (one line each, up to 5)\nand stop.\n"
-                         if gate else "") +
-                      "- Use only the case, live data and manual text above, and quote the real numbers. Never write "
-                      "part numbers or prices: the deck adds them from its database.\n\n"
-                      "Write exactly this format:\n"
-                      "SUMMARY: <2-3 sentences: how many problems, and the order to work in>\n"
-                      "=== ISSUE 1: <short name> ===\n"
-                      "WHY HERE: <why it's ranked here>\n"
-                      "FOR: <evidence that fits>\n"
-                      "AGAINST: <evidence that doesn't fit, or none>\n"
-                      "TEST: <the test that confirms or clears it, and what each result means>\n"
-                      "REPAIR: <the job if confirmed, in a few words, e.g. replace front brake pads>\n"
-                      "PARTS: <part names only, comma separated, e.g. exhaust manifold gasket, spark plugs; "
-                      "no actions or steps; or none>\n"
-                      "=== ISSUE 2: <short name> ===\n(same fields)\n"
-                      + ("=== ALSO DO: maintenance ===\nREPAIR: <the approved maintenance jobs>\nPARTS: <part names>\n"
-                         if maint else "") +
-                      "Keep each issue under 120 words.")
-            fmt = prompt[prompt.index("Write exactly this format:"):]
-            full = f"{top}CASE:\n{case}\n\nFSM DATA:\n{ctx or '(none)'}\n\n"
+            prompt = prompts.verdict_pass1_prompt(top, case1, ctx, most=most, flagged=flagged, gate=gate, maint=bool(maint))
+            fmt = prompts.verdict_format_block(maint=bool(maint))
 
             def pass2_prompt(plan):
-                short = f"{top}CASE:\n{case}\n\nFSM DATA (the pages your first pass used):\n{cited_pages(ctx, plan)}\n\n"
-                return (short + "YOUR FIRST-PASS PLAN (written from the evidence only, before the opinions below were "
-                        "shown):\n" + plan.strip() + "\n\nOPINIONS LEFT OUT OF THE FIRST PASS (guesses and earlier "
-                        "diagnoses, not test results):\n" + opinions + "\n\n"
-                        "For each opinion, say whether the evidence in the CASE and FSM DATA supports it, and the test "
-                        "that would settle it. Reorder only for evidence (a code, a reading, a test result or a manual "
-                        "page), or to put the manual's earlier or cheaper step first; never because someone suspects "
-                        "it, and name what moved it. An opinion may move up only if a reading, code or test result in "
-                        "the CASE supports it: the opinion itself, or how common that fault is in general, is not "
-                        "evidence. An opinion the plan doesn't cover gets its own issue, ranked by its evidence. Then "
-                        "write the final plan.\n"
-                        "Start with one line per opinion:\nOPINION CHECK: <opinion> - <supported / not supported / "
-                        "untested>: <the evidence, and the test>\nthen " + fmt[0].lower() + fmt[1:])
+                return prompts.verdict_pass2_prompt(top, case, cited_pages(ctx, plan), plan, opinions, fmt)
 
             def pass1_done(plan):
                 if "[LLM error" in plan or not plan.strip():
@@ -195,7 +154,7 @@ class VerdictScreen:
                     self.txt_verdict.clear()
                     self._say(self.txt_verdict, "[*] Draft written. Thinking model is now checking it against the "
                               "evidence (its reasoning streams below; only its final plan is kept)...", T.MUTED)
-                    review = ((full + prompt[prompt.index("Write a ranked work plan"):] if blind else prompt)
+                    review = ((prompts.verdict_pass1_prompt(top, case, ctx, most=most, flagged=flagged, gate=gate, maint=bool(maint)) if blind else prompt)
                               + "\n\nDRAFT PLAN (written from the same data by another technician"
                               + (", before it saw the Suspect field and other opinions" if blind else "")
                               + "):\n" + draft.strip()
@@ -440,11 +399,7 @@ class VerdictScreen:
                 self._verdict_retried = True
                 self._say(self.txt_verdict, "[answer check] sending the plan back once: " + "; ".join(notes),
                           T.PYCHECK)
-                self._chain("deep", redo + "\n\nYOUR PLAN:\n" + text.strip() + "\n\nTHE DECK'S CHECK OF THAT PLAN:\n"
-                            + "\n".join(notes) + "\nFix the plan where the check is right: a part verified good or "
-                            "just replaced is not issue 1 unless the evidence shows that new part itself is at fault, and "
-                            "then say so in WHY HERE. Otherwise keep the plan and say why. Then write the whole plan "
-                            "again in exactly the same format.", self._verdict_done)
+                self._chain("deep", prompts.verdict_retry_prompt(redo, text, notes), self._verdict_done)
                 return
         self.session.set("final_verdict", text)
         self._file_visit()

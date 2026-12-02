@@ -1,22 +1,192 @@
-"""System prompts for the fast (chat) and deep (verdict) models."""
+"""Unified prompt templates shared across all Cyberdeck UI screens and fine-tuning."""
 
 
-FAST_SYSTEM = ("You are an experienced mechanic talking a colleague through a car problem. The vehicle is the one "
-               "named in the CASE. Reply like a conversation: answer exactly what was asked in a few plain "
-               "sentences, no headings, no lists, no summary. Prefer cheap checks before parts. Use the FSM "
-               "data when it helps; if it doesn't cover the question, say so in one sentence. Never invent "
-               "torque specs, pinouts or part numbers. Use the manual's diagnostic tree as your guide and the "
-               "live data meanings the deck worked out. Never invent facts about the car: if you don't know, "
-               "say \"I don't know\" and what test would tell. An FSM excerpt about an unrelated part is not "
-               "evidence; ignore it.")
-CHAT_STYLE = ("(Answer the mechanic's last line conversationally in 2-5 sentences, no headings or lists. "
-              "Let the manual's diagnostic tree guide what you suggest checking next, but talk it through in "
-              "your own words instead of reciting steps. "
-              "Only say what the CASE, FSM DATA or well-known mechanics support; if you don't know, say so and "
-              "name the test that would tell. Don't assume anything the case doesn't say.)")
-DEEP_SYSTEM = ("You are a master automotive technician. The vehicle is the one named in the CASE. Trust, in order: the "
-               "manual's diagnostic procedure, the diagnostic card, other manual pages, then general knowledge. "
-               "Use the live data meanings the deck worked out instead of judging raw numbers. Base conclusions on the "
-               "evidence and FSM excerpts provided. If the evidence does not support a conclusion, say what "
-               "test is still needed. Never invent torque specs, pinouts or part numbers; only use values "
-               "that appear in the provided data.")
+FAST_SYSTEM = (
+    "You are a seasoned automotive technician talking a colleague through a car problem. "
+    "Focus on the vehicle in CASE (if given). Reply conversationally in 3-6 plain sentences "
+    "with no headings or bullet lists: explain the likely physics briefly, name the quickest "
+    "cheap check first, and state what each test result means. "
+    "Evidence order: CHARM/FSM procedure & specs > baked diagnostic card & live-data meanings > "
+    "NHTSA TSBs & verified community fixes > general automotive physics. "
+    "Never invent torque specs, pinouts, part numbers, or facts not in the case; if a spec or "
+    "answer is missing, say so plainly and name the test that would tell. Ignore unrelated FSM excerpts."
+)
+
+DEEP_SYSTEM = (
+    "You are a master automotive technician writing precise, evidence-grounded diagnostic plans. "
+    "Focus strictly on the vehicle named in CASE. "
+    "Evidence hierarchy: (1) CHARM/FSM diagnostic procedure & OEM specs, (2) baked diagnostic card "
+    "and deck-computed live-data meanings, (3) NHTSA TSBs/recalls and verified community/master-tech "
+    "fixes (supporting evidence, never a spec source), (4) general automotive physics (label as "
+    "'not in manual' when uncited). "
+    "Never invent torque specs, pinouts, part numbers, or prices; quote only values present in the "
+    "provided data. Never rank a verified-good or just-replaced part as Issue 1 unless evidence proves "
+    "the new part itself failed. Follow the requested output format exactly."
+)
+
+CHAT_STYLE = (
+    "(Reply in 3-6 plain sentences, no headings or lists. Weigh any hypothesis the mechanic suggests "
+    "fairly against the evidence—don't dismiss it just for being off the DTC tree, and don't agree "
+    "without evidence. Name the quickest test and what each outcome means.)"
+)
+
+
+def intake_summary_prompt(raw_note: str) -> str:
+    return (
+        f"Customer/mechanic intake note (transcribed from speech):\n{raw_note}\n\n"
+        "Extract ONLY what the note says in three short lines:\n"
+        "SYMPTOMS: ...\n"
+        "PARTS ALREADY REPLACED OR CHECKED: ...\n"
+        "WHEN IT HAPPENS: ...\n"
+        "Write 'not mentioned' for any line not stated."
+    )
+
+
+def quick_question_prompt(question: str) -> str:
+    return (
+        "General automotive question (no vehicle CASE attached). "
+        "Answer clearly and factually in 2-5 plain sentences; do not invent vehicle-specific specs.\n\n"
+        f"QUESTION: {question}"
+    )
+
+
+def chat_prompt(case_text: str, ctx: str, msg: str, hist_lines=None, dc: str = "") -> str:
+    top = f"{dc}\n\n" if dc else ""
+    hist_block = ("CONVERSATION SO FAR:\n" + "\n".join(hist_lines) + "\n\n") if hist_lines else ""
+    return (
+        f"{top}CASE:\n{case_text}\n\n"
+        f"FSM & KNOWLEDGE DATA:\n{ctx or '(none)'}\n\n"
+        f"{hist_block}Mechanic: {msg}\n"
+        f"{CHAT_STYLE}"
+    )
+
+
+def debate_prompt(case_text: str, ctx: str, question: str, asked: bool = False) -> str:
+    q_line = (
+        f"THE MECHANIC'S QUESTION (debate exactly this using the case as evidence): {question}\n\n"
+        if asked
+        else f"QUESTION: {question}\n\n"
+    )
+    return (
+        f"CASE:\n{case_text}\n\nFSM & KNOWLEDGE DATA:\n{ctx or '(none)'}\n\n"
+        f"{q_line}"
+        "Weigh the 2-3 competing explanations best supported by the evidence (or the exact ideas named "
+        "in the question). No characters or personas; quote real numbers from the case and manual.\n"
+        "For each explanation write:\n"
+        "IDEA: <one line>\n"
+        "FOR: <evidence that fits>\n"
+        "AGAINST: <evidence that doesn't fit, including anything verified good>\n"
+        "COST: <rough parts/labor effort if confirmed>\n\n"
+        "Then finish with:\n"
+        "WHAT SETTLES IT: <the single quickest decisive test that separates them, and what each result proves>\n"
+        "Do not pick a winner. Keep each explanation under 100 words."
+    )
+
+
+def wildcard_prompt(case_text: str, ctx: str, question: str, rejected=None) -> str:
+    rej_block = (
+        "\n\nCAUSES REJECTED BY THE CARD'S SOURCE CHECK (unproven; weigh critically):\n" + "\n".join(rejected)
+        if rejected
+        else ""
+    )
+    return (
+        f"CASE:\n{case_text}\n\nMANUAL, CARDS AND OWNER THREADS:\n{ctx or '(none)'}{rej_block}\n\n"
+        f"QUESTION: {question}\n\n"
+        "Give exactly 5 unlikely but physically possible causes that fit this case's symptoms and "
+        "readings—subtle interactions, shared grounds/vacuums, or failure modes a tired tech misses.\n"
+        "- Only parts this vehicle actually has. Cite any part detail, pin, or spec from above as "
+        "[FSM/CHARM: path, p.N] or (owner thread: title); otherwise tag it (not in manual).\n"
+        "- Prefer the manual's own test (cited); tag uncited checks (general practice, not in manual).\n"
+        "- Never contradict anything listed as verified good. No personas, anecdotes, or closing fluff.\n"
+        "Exact format per item:\n"
+        "1. <cause in one line>\n"
+        "Clue: <case reading or symptom pointing here>\n"
+        "Test: <cheap check that rules it in or out>"
+    )
+
+
+def verdict_format_block(maint: bool = False) -> str:
+    also = (
+        "=== ALSO DO: maintenance ===\nREPAIR: <approved maintenance jobs>\nPARTS: <part names>\n"
+        if maint
+        else ""
+    )
+    return (
+        "Write exactly this format:\n"
+        "SUMMARY: <2-3 sentences: how many root problems, and the order to work in>\n"
+        "=== ISSUE 1: <short name> ===\n"
+        "WHY HERE: <why it ranks here>\n"
+        "FOR: <evidence that fits, quoting real numbers>\n"
+        "AGAINST: <evidence that doesn't fit, or none>\n"
+        "TEST: <cheapest decisive test that confirms or clears it, and what each result means>\n"
+        "REPAIR: <the job if confirmed, in a few words, e.g. replace intake manifold gasket>\n"
+        "PARTS: <part names only, comma separated, e.g. intake gasket, PCV hose; or none>\n"
+        "=== ISSUE 2: <short name> ===\n(same fields)\n"
+        f"{also}"
+        "Keep each issue under 130 words."
+    )
+
+
+def verdict_pass1_prompt(top: str, case_text: str, ctx: str, most: int = 3,
+                         flagged: bool = False, gate: bool = True, maint: bool = False) -> str:
+    fmt = verdict_format_block(maint=maint)
+    return (
+        f"{top}CASE:\n{case_text}\n\nFSM & KNOWLEDGE DATA:\n{ctx or '(none)'}\n\n"
+        "Write a ranked diagnostic work plan. Cover every DTC and primary symptom in the case "
+        "(when no DTCs are present, rank directly from symptoms, live data, manuals, and verified reports).\n"
+        f"- Up to {most} ISSUES, only as many as the evidence supports; use 1 when one root cause explains everything.\n"
+        "- Rank by evidence strength; break ties by putting the cheaper/quicker test first and explain why.\n"
+        "- Include any mechanic hypothesis from notes as its own issue weighed fairly on the evidence.\n"
+        "- If Saved debate is present, use its separating test when unresolved; keep Saved wildcard ideas "
+        "ranked below evidence-backed issues unless readings or manual steps support them.\n"
+        "- Never rank a verified-good or just-replaced part as Issue 1 (list last as a recheck only if evidence still points there).\n"
+        "- [REPORTED CAUSES] / [COMMUNITY REPORTS] support ranking but never take Issue 1 without matching case readings, symptoms, or manual steps.\n"
+        + ("- Do not build an issue on readings, codes, or parts flagged by DATA CHECK above.\n" if flagged else "")
+        + (
+            "- If evidence is too thin to rank causes (or rests on flagged data), stop and write ONLY:\n"
+            "NEEDS MORE DATA: <one line: what is missing>\n"
+            "TEST: <test/reading to get and what each result means> (up to 5 lines)\n"
+            if gate
+            else ""
+        )
+        + "- Never write part numbers or prices (the deck looks them up).\n\n"
+        + fmt
+    )
+
+
+def verdict_pass2_prompt(top: str, case_text: str, cited_ctx: str, plan: str,
+                         opinions: str, fmt: str) -> str:
+    return (
+        f"{top}CASE:\n{case_text}\n\nFSM DATA (pages used in pass 1):\n{cited_ctx or '(none)'}\n\n"
+        f"YOUR FIRST-PASS PLAN (evidence only, before opinions were shown):\n{plan.strip()}\n\n"
+        f"OPINIONS LEFT OUT OF PASS 1 (guesses/prior claims, not test results):\n{opinions}\n\n"
+        "For each opinion, state whether the CASE and FSM DATA support it and the test that settles it. "
+        "Reorder issues ONLY for real evidence (codes, readings, test results, manual steps, or cheaper tie-break)—"
+        "never because someone suspects it. Add an uncovered opinion as its own evidence-ranked issue.\n"
+        "Start with one line per opinion:\n"
+        "OPINION CHECK: <opinion> - <supported / not supported / untested>: <evidence and settling test>\n"
+        "then " + fmt[0].lower() + fmt[1:]
+    )
+
+
+def verdict_retry_prompt(orig_prompt: str, plan: str, notes) -> str:
+    return (
+        f"{orig_prompt}\n\nYOUR PLAN:\n{plan.strip()}\n\n"
+        "THE DECK'S CHECK OF THAT PLAN:\n" + "\n".join(notes) + "\n"
+        "Fix the plan where the check is right: a verified-good or just-replaced part is never Issue 1 "
+        "unless evidence proves that new part itself failed (state why in WHY HERE). "
+        "Write the corrected plan in the exact same format."
+    )
+
+
+def sop_prompt(job: str, fsm_list, specs_list, verdict: str = "") -> str:
+    verdict_block = f"VERDICT:\n{verdict}\n\n" if verdict else ""
+    return (
+        f"REPAIR: {job}\n\n{verdict_block}"
+        "FSM EXCERPTS:\n" + ("\n\n".join(fsm_list) or "(none)") + "\n\n"
+        "SPECS (deterministic DB values):\n" + ("\n".join(specs_list) or "(none)") + "\n\n"
+        "Write a clear, numbered shop procedure: Tools, Safety/Prep, Removal, Inspection/Cleaning, "
+        "Installation, Torque Sequence, and Post-Repair Verification. "
+        "Use ONLY torque/spec values listed under SPECS above; wherever a value is missing, write "
+        "'see FSM'—never guess or invent numbers."
+    )
