@@ -5,6 +5,7 @@ import voice
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QLineEdit, QPlainTextEdit, QTextEdit
 from ui.config import CFG, save_config_key
+from ui import prompts
 from ui.context import PAGE, focus_specs, fsm_hits, log_caught
 
 
@@ -226,11 +227,9 @@ class VoiceScreen:
         if self._busy():
             self._say(self.txt_intake, "    (model busy: summary skipped; the raw note is kept)", T.MUTED)
             return
-        prompt = ("Customer/mechanic intake note, transcribed from speech:\n" + self.txt_note.toPlainText() +
-                  "\n\nPull out, as three short lines, only what the note says:\nSYMPTOMS: ...\n"
-                  "PARTS ALREADY REPLACED OR CHECKED: ...\nWHEN IT HAPPENS: ...\nWrite 'not mentioned' where it says nothing.")
+        prompt = prompts.intake_summary_prompt(self.txt_note.toPlainText())
         self._say(self.txt_intake, "", who="Summary")
-        self._run("fast", prompt, self.txt_intake, self._note_summary_done, keep_history=False)
+        self._run("fast", prompt, self.txt_intake, self._note_summary_done, keep_history=False, temperature=0.1)
 
     def _note_summary_done(self, text):
         self.session.set("intake_summary", "" if "[LLM error" in text else text.strip())

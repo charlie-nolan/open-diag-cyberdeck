@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""
+Build Stage 0 Clean Automotive Continued-Pretraining (CPT) Corpus on CPU (~20-35M tokens).
+Strictly zero raw unconfirmed Reddit noise and strictly excludes 2002 Subaru Forester!
+
+Sources (all already audited on disk):
+  1. All 86 accepted YouTube master-tech transcripts (South Main Auto, Pine Hollow, ScannerDanner, etc.)
+  2. All 11,791 baked DTC cards across top 20 makes
+  3. High-signal extracted community threads across all 27 makes (symptoms + tests + ruled-out + fixes)
+  4. Filtered diagnostic Mechanics StackExchange accepted Q&As (score >= 3, trivia excluded)
+  5. Top NHTSA TSB / Recall / Investigation summaries across all 27 makes
+  6. CHARM OEM "Description and Operation / Theory / Symptom Diagnosis" prose across all 27 makes
+
+Output: ~/cyberdeck_finetune/data/cpt_clean_automotive.jsonl ({"text": ..., "source": ...})
+"""
+import json
+import os
+import random
+import re
+import sqlite3
+import time
+
+KB_DIR = os.path.expanduser("~/subaru_cyberdeck/kb")
+YT_DB = os.path.expanduser("~/youtube_cache/youtube_raw.db")
+SE_DB = os.path.join(KB_DIR, "stackexchange_qa.db")
+OUT_PATH = os.path.expanduser("~/cyberdeck_finetune/data/cpt_clean_automotive.jsonl")
+
+ALL_MAKES = [
+    "subaru", "chevrolet", "toyota", "honda", "ford", "nissan", "jeep", "dodge",
+    "hyundai", "kia", "gmc", "mazda", "volkswagen", "acura", "lexus", "bmw",
+    "volvo", "audi", "mercedes_benz", "chrysler", "buick", "cadillac", "lincoln",
+    "scion", "infiniti", "mitsubishi", "mini",
+]
+
+SE_DIAG_TAGS = {
+    "diagnostics", "troubleshooting", "misfire", "ignition", "ignition-coil", "spark-plugs",
+    "vacuum", "vacuum-leak", "fuel-trim", "obd-ii", "check-engine-light", "electrical",
+    "alternator", "battery", "starter", "starting", "no-start", "overheating", "stalling",
+    "idle", "rough-idle", "sensor", "oxygen-sensor", "maf-sensor", "fuel-pump", "fuel-injector",
+    "noise", "vibration", "head-gasket", "evap", "egr", "thermostat", "abs", "can-bus",
+    "wiring", "crankshaft-position-sensor", "camshaft-position-sensor", "brakes", "transmission",
+    "suspension", "steering", "clutch", "exhaust", "catalytic-converter", "cooling-system",
+}
+SE_TRIVIA_RE = re.compile(
+    r"^(why (do|don't|does|doesn't|is|are|would|aren't)|can (salt|you use|i put)|"
+    r"what is the (point|benefit|difference|purpose)|should i (resurface|rotate|use premium)|"
+    r"how to maintain a sometimes)",
+    re.I,
+)
+
+
+def is_forester_2002(text):
+    low = (text or "").lower()
+    return ("subaru" in low and "forester" in low and "2002" in low)
+
+
+def strip_html(text):
+    t = re.sub(r"<[^>]+>", " ", text or "")
+    t = t.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&#39;", "'")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def parse_json3(path):
+    try:
+        d = json.load(open(path, encoding="utf-8", errors="ignore"))
+    except Exception:
+        return ""
+    parts = []
+    for ev in d.get("events") or []:
+        for seg in ev.get("segs") or []:
+            t = (seg.get("utf8") or "").replace("\n", " ").strip()
+            if t:
+                parts.append(t)
+    return re.sub(r"\s+", " ", " ".join(parts)).strip()
+
+
+def main():
+    t0 = time.time()
+    rng = random.Random(20261202)
+    docs = []
+    counts = {}
+
+    n_yt = 0
+    if os.path.isfile(YT_DB):
+        c = sqlite3.connect(f"file:{YT_DB}?mode=ro", uri=True)
+        for vid, ch, mk, codes, title, cp in c.execute(
+            "SELECT vid, channel, make, codes, title, caption_path FROM video WHERE accepted=1 AND caption_path != ''"
+        ):
+            if not cp or not os.path.isfile(cp):
+                continue
+            if is_forester_2002(f"{mk} {title}"):
+                continue
+            txt = parse_json3(cp)
+            if len(txt) < 400:
+                continue
+            hdr = f"[Master Tech Diagnostic Walkthrough | {ch or 'Shop'} | {(mk or '').title()} | {title}]\n"
+            for i in range(0, len(txt), 3800):
+                chunk = txt[i : i + 3800].strip()
+                if len(chunk) >= 250:
+                    docs.append({"source": "youtube_transcript", "text": hdr + chunk})
+                    n_yt += 1
+        c.close()
+    counts["youtube_chunks"] = n_yt
+
+    n_se = 0
+    if os.path.isfile(SE_DB):
+        c = sqlite3.connect(f"file:{SE_DB}?mode=ro", uri=True)
+        for qid, score, tags, title, qb, ab in c.execute(
+            "SELECT q.id, a.score, q.tags, q.title, q.body, a.body "
+            "FROM q JOIN a ON q.accepted = a.id WHERE a.score >= 3 ORDER BY a.score DESC"
+        ):
+            t_clean = (title or "").strip()
+            if not t_clean or SE_TRIVIA_RE.match(t_clean):
+                continue
+            if not (set((tags or "").lower().split()) & SE_DIAG_TAGS):
+                continue
+            q_txt = strip_html(qb)[:1200]
+            a_txt = strip_html(ab)[:2200]
+            if len(q_txt) < 60 or len(a_txt) < 100 or is_forester_2002(f"{t_clean} {q_txt}"):
+                continue
+            docs.append({
+                "source": "stackexchange_diag",
+                "text": f"[Automotive Diagnostic Q&A | tags: {tags}]\nQuestion: {t_clean}\n{q_txt}\n\nVerified Answer:\n{a_txt}",
+            })
+            n_se += 1
+        c.close()
+    counts["stackexchange_diag"] = n_se
+
+    n_cards = n_comm = n_nhtsa = n_charm = 0
+    for make in ALL_MAKES:
+        dbp = os.path.join(KB_DIR, f"{make}.db")
+        if not os.path.isfile(dbp):
+            continue
+        c = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)
+        tbls = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+        if "dtc_card" in tbls:
+            cols = {r[1] for r in c.execute("PRAGMA table_info(dtc_card)")}
+            body_col = "text" if "text" in cols else ("body" if "body" in cols else None)
+            if body_col:
+                for code, model, y1, y2, body in c.execute(
+                    f"SELECT code, model, year_min, year_max, {body_col} FROM dtc_card WHERE {body_col} IS NOT NULL"
+                ):
+                    if make == "subaru" and "forester" in (model or "").lower() and (y1 or 0) <= 2002 <= (y2 or 9999):
+                        continue
+                    if len(body or "") < 120:
+                        continue
+                    hdr = f"[Diagnostic Card | {make.replace('_',' ').title()} {model or ''} {y1 or ''}-{y2 or ''} | {code}]\n"
+                    docs.append({"source": "dtc_card", "text": hdr + body.strip()[:3000]})
+                    n_cards += 1
+
+        if "comm_thread" in tbls and "comm_doc" in tbls:
+            tids = [
+                r[0]
+                for r in c.execute(
+                    """
+                    SELECT t.id FROM comm_thread t
+                    LEFT JOIN comm_outcome o ON o.thread_id = t.id
+                    WHERE (o.op_confirmed = 1 OR t.quality IN ('verified','strong','good','fixed'))
+                      AND NOT (t.year = 2002 AND lower(coalesce(t.model,'')) LIKE '%forester%')
+                    ORDER BY coalesce(o.op_confirmed,0) DESC, t.score DESC
+                    LIMIT 2500
+                    """
+                ).fetchall()
+            ]
+            if tids:
+                for b in range(0, len(tids), 400):
+                    batch = tids[b : b + 400]
+                    qmarks = ",".join("?" * len(batch))
+                    by_t = {}
+                    for tid, kind, txt in c.execute(
+                        f"SELECT thread_id, kind, text FROM comm_doc WHERE thread_id IN ({qmarks})", batch
+                    ):
+                        by_t.setdefault(tid, []).append(txt.strip())
+                    for tid in batch:
+                        parts = by_t.get(tid) or []
+                        joined = "\n".join(parts)[:1800].strip()
+                        if len(joined) >= 120 and not is_forester_2002(f"{make} {joined}"):
+                            docs.append({
+                                "source": "community_verified",
+                                "text": f"[Verified Community Diagnostic Case | {make.replace('_',' ').title()}]\n{joined}",
+                            })
+                            n_comm += 1
+
+        if "knowledge" in tbls:
+            kcols = {r[1] for r in c.execute("PRAGMA table_info(knowledge)")}
+            tcol = "title" if "title" in kcols else "ref"
+            bcol = "body" if "body" in kcols else ("text" if "text" in kcols else None)
+            if bcol:
+                for kind, title, body in c.execute(
+                    f"SELECT kind, {tcol}, {bcol} FROM knowledge "
+                    f"WHERE kind IN ('tsb','nhtsa_investigation','recall') AND length({bcol}) BETWEEN 140 AND 2400 "
+                    f"LIMIT 350"
+                ):
+                    txt = f"{title or ''}\n{body or ''}".strip()
+                    if is_forester_2002(f"{make} {txt}"):
+                        continue
+                    docs.append({
+                        "source": f"nhtsa_{kind}",
+                        "text": f"[Factory {kind.upper()} | {make.replace('_',' ').title()}]\n{txt[:1800]}",
+                    })
+                    n_nhtsa += 1
+
+        if "section" in tbls:
+            scols = {r[1] for r in c.execute("PRAGMA table_info(section)")}
+            tcol = "title" if "title" in scols else ("path" if "path" in scols else None)
+            bcol = "body" if "body" in scols else ("text" if "text" in scols else ("content" if "content" in scols else None))
+            if tcol and bcol:
+                for title, body in c.execute(
+                    f"SELECT {tcol}, {bcol} FROM section "
+                    f"WHERE (lower({tcol}) LIKE '%description and operation%' OR lower({tcol}) LIKE '%theory of operation%' "
+                    f"OR lower({tcol}) LIKE '%symptom%' OR lower({tcol}) LIKE '%diagnostic%strategy%') "
+                    f"AND length({bcol}) BETWEEN 300 AND 3500 "
+                    f"LIMIT 350"
+                ):
+                    if is_forester_2002(f"{make} {title}"):
+                        continue
+                    docs.append({
+                        "source": "charm_theory",
+                        "text": f"[OEM Service Manual | {make.replace('_',' ').title()} | {title}]\n{(body or '').strip()[:2800]}",
+                    })
+                    n_charm += 1
+
+        c.close()
+
+    counts.update({"dtc_cards": n_cards, "community_verified": n_comm, "nhtsa_tsb_recall": n_nhtsa, "charm_theory": n_charm})
+    rng.shuffle(docs)
+
+    os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
+    total_chars = 0
+    with open(OUT_PATH, "w", encoding="utf-8") as f:
+        for d in docs:
+            total_chars += len(d["text"])
+            f.write(json.dumps(d, ensure_ascii=False) + "\n")
+
+    est_tokens = total_chars / 3.8
+    print(f"=== CLEAN CPT CORPUS BUILT in {time.time()-t0:.1f}s ===")
+    print(f"  Output      : {OUT_PATH} ({os.path.getsize(OUT_PATH)/1e6:.1f} MB)")
+    print(f"  Total docs  : {len(docs):,}")
+    print(f"  Est. tokens : ~{est_tokens/1e6:.2f}M tokens ({total_chars:,} chars)")
+    print(f"  Breakdown   : {counts}")
+
+
+if __name__ == "__main__":
+    main()
