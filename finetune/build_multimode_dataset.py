@@ -14,7 +14,7 @@ Modes generated & gated (`faithfulness.py`, `answer_check.py`, `wildcard_check.p
   7. verdict_steps micro-prompts (candidates + check) + Saved-Debate/Wildcard handoff verdicts
   8. 512-case multi-mode RKLLM W4A16_G128 `grq` calibration pack (`calibration_prompts_v2.json`)
 
-Strictly excludes 2002 Subaru Forester across every single source!
+Supports optional `--holdout "make model year"` filtering to keep evaluation vehicles unseen.
 """
 import argparse
 import json
@@ -25,7 +25,7 @@ import sqlite3
 import sys
 import time
 
-sys.path[:0] = [os.path.expanduser("~/cyberdeck_finetune"), os.path.expanduser("~/subaru_cyberdeck/app"), os.path.expanduser("~/subaru_cyberdeck/kb")]
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"), os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb")]
 import answer_check
 import build_diag_dataset as bdd
 import faithfulness
@@ -35,9 +35,9 @@ import wildcard_check
 from kb_retriever import Retriever
 
 YT_DB = os.path.expanduser("~/youtube_cache/youtube_raw.db")
-SE_DB = os.path.expanduser("~/subaru_cyberdeck/kb/stackexchange_qa.db")
-DATA_DIR = os.path.expanduser("~/cyberdeck_finetune/data")
-KB_DIR = os.path.expanduser("~/subaru_cyberdeck/kb")
+SE_DB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb", "stackexchange_qa.db")
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+KB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb")
 
 SE_DIAG_TAGS = {
     "diagnostics", "troubleshooting", "misfire", "ignition", "ignition-coil", "spark-plugs",
@@ -77,9 +77,14 @@ DEBATE_QUESTIONS = [
 ]
 
 
-def is_forester_2002(make, text):
+HOLDOUT_TERMS = []
+
+
+def is_holdout(make, text):
+    if not HOLDOUT_TERMS:
+        return False
     low = f"{make or ''} {text or ''}".lower()
-    return ("subaru" in low and "forester" in low and "2002" in low)
+    return all(t in low for t in HOLDOUT_TERMS)
 
 
 def strip_html(text):
@@ -210,7 +215,7 @@ def build_youtube_pack(teacher, rng, limit=0):
     deep_out, fast_out = [], []
     print(f"\n=== [1/6] YouTube Master-Tech Transcripts ({len(rows)} videos) ===", flush=True)
     for idx, (vid, ch, make, codes_raw, title, cap_path) in enumerate(rows, 1):
-        if not os.path.isfile(cap_path) or is_forester_2002(make, title):
+        if not os.path.isfile(cap_path) or is_holdout(make, title):
             continue
         transcript = parse_json3(cap_path)
         if len(transcript) < 400:
@@ -238,7 +243,7 @@ def build_youtube_pack(teacher, rng, limit=0):
             continue
 
         veh = (ext.get("vehicle") or f"{(make or '').title()} vehicle").strip()
-        if is_forester_2002(make, veh):
+        if is_holdout(make, veh):
             continue
         dtcs = [c.upper().strip() for c in (ext.get("dtcs") or []) if re.match(r"^[PBCUV][0-3][0-9A-F]{3}$", str(c).upper().strip())]
         syms = (ext.get("symptoms") or title or "").strip()
@@ -307,7 +312,7 @@ def build_nocode_pack(teacher, rng, per_make=7):
         for tid, year, model, engine, title, fix, comp, oq in cands:
             if got_d >= per_make and got_f >= per_make:
                 break
-            if is_forester_2002(make, f"{year} {model} {title}"):
+            if is_holdout(make, f"{year} {model} {title}"):
                 continue
             syms = [f"{s[0]} ({s[1]})" if s[1] else s[0] for s in conn.execute("SELECT symptom, condition FROM comm_symptom WHERE thread_id=? LIMIT 5", (tid,)) if s[0]]
             tests = [f"{x[0]} [{x[1] or 'check'}] -> {x[2] or x[3] or ''}".strip() for x in conn.execute("SELECT test, tool, result, status FROM comm_test WHERE thread_id=? LIMIT 4", (tid,)) if x[0]]
@@ -376,7 +381,7 @@ def build_stackexchange_pack(teacher, rng, target_d=120, target_f=150):
         if not tc or SE_TRIVIA_RE.match(tc) or not (set((tags or "").lower().split()) & SE_DIAG_TAGS):
             continue
         q_t, a_t = strip_html(qb), strip_html(ab)
-        if len(q_t) < 80 or len(a_t) < 120 or is_forester_2002("", f"{tc} {q_t}"):
+        if len(q_t) < 80 or len(a_t) < 120 or is_holdout("", f"{tc} {q_t}"):
             continue
         if not SE_SYMPTOM_RE.search(f"{tc} {q_t[:400]}"):
             continue
@@ -548,7 +553,7 @@ def build_sop_pack(teacher, rng, target_sop=90):
                 hits = ret.search_fsm(f"{job} removal installation", limit=3) if hasattr(ret, "search_fsm") else []
                 if not hits:
                     continue
-                fsm_texts = [f"[FSM: {h.get('title','')}]\n{(h.get('body') or h.get('text') or '')[:850]}" for h in hits[:3] if not is_forester_2002(make, str(h))]
+                fsm_texts = [f"[FSM: {h.get('title','')}]\n{(h.get('body') or h.get('text') or '')[:850]}" for h in hits[:3] if not is_holdout(make, str(h))]
                 if not fsm_texts:
                     continue
                 specs = (ret.specs(job, limit=12) if hasattr(ret, "specs") else [])[:10]
@@ -732,8 +737,10 @@ def main():
     ap.add_argument("--teacher", default="qwen3.6:35b-a3b-q4_K_M")
     ap.add_argument("--heavy-teacher", default="qwen3.6:35b-a3b-q4_K_M", help="Teacher for Debate & Wildcard (can use qwen3-next:80b-a3b-instruct-q4_K_M)")
     ap.add_argument("--per-make", type=int, default=7)
+    ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2002 subaru forester')")
     ap.add_argument("--seed", type=int, default=20261202)
     a = ap.parse_args()
+    HOLDOUT_TERMS[:] = [t.lower() for t in a.holdout.split() if t.strip()]
 
     t0 = time.time()
     rng = random.Random(a.seed)

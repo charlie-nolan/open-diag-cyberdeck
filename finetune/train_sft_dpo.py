@@ -80,7 +80,7 @@ def main():
     ap.add_argument("--mix-sft", default="")
     ap.add_argument("--mix-ratio", type=float, default=0.30)
     ap.add_argument("--dpo-jsonl", default="")
-    ap.add_argument("--out-root", default=os.path.expanduser("~/cyberdeck_finetune/out"))
+    ap.add_argument("--out-root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
     ap.add_argument("--rank", type=int, default=32)
     ap.add_argument("--epochs", type=int, default=2)
     ap.add_argument("--lr", type=float, default=8e-5)
