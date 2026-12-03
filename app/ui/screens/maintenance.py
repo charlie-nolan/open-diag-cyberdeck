@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import theme as T
 import time
+import wildcard_check
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
@@ -330,20 +331,34 @@ class MaintenanceScreen:
         self._run(role, prompt, self.txt_chat, lambda t: None, keep_history=False)
 
     def act_wildcard(self, question):
-        """Speculative mode: 5 unlikely-but-possible causes grounded in manual/forum sources. SAVE WILDCARD keeps them as long shots."""
+        """Speculative mode: 5 unlikely-but-possible causes grounded in manual pages, cards, and forum sources.
+        SAVE WILDCARD keeps them as long shots."""
         case = self.session.case_summary()
         q = question or "What else could this be?"
-        forum = getattr(self.retriever, "knowledge", lambda *a, **k: [])(case + " " + q, k=3)
         rejected = self._rejected_causes()
-        ctx = "[FORUM FIXES (other owners, unverified)]\n" + ("\n\n".join(forum) or "(none)")
-        prompt = prompts.wildcard_prompt(case, ctx, q, rejected=rejected)
-        self._say(self.txt_chat, "", T.PURPLE_TEXT, who="Wildcard (speculative)")
-        def done(t):
-            if "[LLM error" not in t:
+
+        def go(ctx):
+            forum = getattr(self.retriever, "knowledge", lambda *a, **k: [])(case + " " + q, k=3)
+            full_ctx = "\n\n".join(x for x in [
+                ctx,
+                "[FORUM FIXES AND TSBs: other owners, unverified]\n" + "\n\n".join(forum) if forum else "",
+            ] if x)
+            prompt = prompts.wildcard_prompt(case, full_ctx, q, rejected=rejected)
+            self._say(self.txt_chat, "", T.PURPLE_TEXT, who="Wildcard (speculative)")
+
+            def done(t):
+                if "[LLM error" in t:
+                    return
                 self.last_wildcard = t.strip()
-            self._say(self.txt_chat, "  (not saved: tap SAVE WILDCARD to add these to the case as long shots)",
-                      T.MUTED)
-        self._run("deep", prompt, self.txt_chat, done, keep_history=False, temperature=0.7)
+                probs = wildcard_check.check(t, case + "\n" + (full_ctx or "") + "\n" + "\n".join(rejected))
+                if probs:
+                    self._say(self.txt_chat, "[wildcard check] unsourced details: " + "; ".join(probs[:5]), T.AMBER)
+                self._say(self.txt_chat, "  (not saved: tap SAVE WILDCARD to add these to the case as long shots)",
+                          T.MUTED)
+
+            self._run("deep", prompt, self.txt_chat, done, keep_history=False, temperature=0.7)
+
+        self._lookup(case + " " + q, 4500, go)
 
     def _debate_done(self, text):
         self.last_debate = text

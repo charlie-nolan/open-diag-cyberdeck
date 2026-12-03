@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Build Stage 0 Clean Automotive Continued-Pretraining (CPT) Corpus on CPU (~20-35M tokens).
-Strictly zero raw unconfirmed Reddit noise and strictly excludes 2002 Subaru Forester!
+Build Stage 0 Clean Automotive Continued-Pretraining (CPT) Corpus on CPU (~15-30M tokens).
+Excludes raw unconfirmed forum noise and supports optional `--holdout "make model year"` filtering.
 
 Sources (all already audited on disk):
   1. All 86 accepted YouTube master-tech transcripts (South Main Auto, Pine Hollow, ScannerDanner, etc.)
@@ -13,6 +13,7 @@ Sources (all already audited on disk):
 
 Output: ~/cyberdeck_finetune/data/cpt_clean_automotive.jsonl ({"text": ..., "source": ...})
 """
+import argparse
 import json
 import os
 import random
@@ -20,10 +21,10 @@ import re
 import sqlite3
 import time
 
-KB_DIR = os.path.expanduser("~/subaru_cyberdeck/kb")
+KB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb")
 YT_DB = os.path.expanduser("~/youtube_cache/youtube_raw.db")
 SE_DB = os.path.join(KB_DIR, "stackexchange_qa.db")
-OUT_PATH = os.path.expanduser("~/cyberdeck_finetune/data/cpt_clean_automotive.jsonl")
+OUT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cpt_clean_automotive.jsonl")
 
 ALL_MAKES = [
     "subaru", "chevrolet", "toyota", "honda", "ford", "nissan", "jeep", "dodge",
@@ -49,9 +50,22 @@ SE_TRIVIA_RE = re.compile(
 )
 
 
-def is_forester_2002(text):
+HOLDOUT_TERMS = []
+
+
+def is_holdout(text, year_range=None):
+    if not HOLDOUT_TERMS:
+        return False
     low = (text or "").lower()
-    return ("subaru" in low and "forester" in low and "2002" in low)
+    if year_range is not None:
+        y1, y2 = year_range
+        non_year = [t for t in HOLDOUT_TERMS if not t.isdigit()]
+        years = [int(t) for t in HOLDOUT_TERMS if t.isdigit()]
+        if all(t in low for t in non_year):
+            if not years or any((y1 or 0) <= y <= (y2 or 9999) for y in years):
+                return True
+        return False
+    return all(t in low for t in HOLDOUT_TERMS)
 
 
 def strip_html(text):
@@ -75,6 +89,10 @@ def parse_json3(path):
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2002 subaru forester')")
+    args = ap.parse_args()
+    HOLDOUT_TERMS[:] = [t.lower() for t in args.holdout.split() if t.strip()]
     t0 = time.time()
     rng = random.Random(20261202)
     docs = []
@@ -88,7 +106,7 @@ def main():
         ):
             if not cp or not os.path.isfile(cp):
                 continue
-            if is_forester_2002(f"{mk} {title}"):
+            if is_holdout(f"{mk} {title}"):
                 continue
             txt = parse_json3(cp)
             if len(txt) < 400:
@@ -116,7 +134,7 @@ def main():
                 continue
             q_txt = strip_html(qb)[:1200]
             a_txt = strip_html(ab)[:2200]
-            if len(q_txt) < 60 or len(a_txt) < 100 or is_forester_2002(f"{t_clean} {q_txt}"):
+            if len(q_txt) < 60 or len(a_txt) < 100 or is_holdout(f"{t_clean} {q_txt}"):
                 continue
             docs.append({
                 "source": "stackexchange_diag",
@@ -141,7 +159,7 @@ def main():
                 for code, model, y1, y2, body in c.execute(
                     f"SELECT code, model, year_min, year_max, {body_col} FROM dtc_card WHERE {body_col} IS NOT NULL"
                 ):
-                    if make == "subaru" and "forester" in (model or "").lower() and (y1 or 0) <= 2002 <= (y2 or 9999):
+                    if is_holdout(f"{make} {model or ''}", year_range=(y1, y2)):
                         continue
                     if len(body or "") < 120:
                         continue
@@ -154,14 +172,14 @@ def main():
                 r[0]
                 for r in c.execute(
                     """
-                    SELECT t.id FROM comm_thread t
+                    SELECT t.id, t.year, t.model FROM comm_thread t
                     LEFT JOIN comm_outcome o ON o.thread_id = t.id
                     WHERE (o.op_confirmed = 1 OR t.quality IN ('verified','strong','good','fixed'))
-                      AND NOT (t.year = 2002 AND lower(coalesce(t.model,'')) LIKE '%forester%')
                     ORDER BY coalesce(o.op_confirmed,0) DESC, t.score DESC
                     LIMIT 2500
                     """
                 ).fetchall()
+                if not is_holdout(f"{make} {r[1] or ''} {r[2] or ''}")
             ]
             if tids:
                 for b in range(0, len(tids), 400):
@@ -175,7 +193,7 @@ def main():
                     for tid in batch:
                         parts = by_t.get(tid) or []
                         joined = "\n".join(parts)[:1800].strip()
-                        if len(joined) >= 120 and not is_forester_2002(f"{make} {joined}"):
+                        if len(joined) >= 120 and not is_holdout(f"{make} {joined}"):
                             docs.append({
                                 "source": "community_verified",
                                 "text": f"[Verified Community Diagnostic Case | {make.replace('_',' ').title()}]\n{joined}",
@@ -193,7 +211,7 @@ def main():
                     f"LIMIT 350"
                 ):
                     txt = f"{title or ''}\n{body or ''}".strip()
-                    if is_forester_2002(f"{make} {txt}"):
+                    if is_holdout(f"{make} {txt}"):
                         continue
                     docs.append({
                         "source": f"nhtsa_{kind}",
@@ -213,7 +231,7 @@ def main():
                     f"AND length({bcol}) BETWEEN 300 AND 3500 "
                     f"LIMIT 350"
                 ):
-                    if is_forester_2002(f"{make} {title}"):
+                    if is_holdout(f"{make} {title}"):
                         continue
                     docs.append({
                         "source": "charm_theory",

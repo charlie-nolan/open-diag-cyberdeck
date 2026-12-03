@@ -7,7 +7,7 @@ Uses the brand-new merged `comm_*` tables (comm_thread, comm_code, comm_cause, c
 alongside FSM/CHARM `dtc_procedure` + `section_ref` and NHTSA/TSB `knowledge_fts`.
 
 Usage:
-  ~/subaru_cyberdeck/venv/bin/python ~/subaru_cyberdeck/colab/export_card_packets.py \
+  venv/bin/python colab/export_card_packets.py \
       --top-models 100 --top-codes 100 --out ~/colab_cards/top100_packets.jsonl.gz
 """
 import argparse
@@ -18,7 +18,7 @@ import re
 import sqlite3
 import time
 
-ROOT = os.path.expanduser("~/subaru_cyberdeck")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KB_DIR = os.path.join(ROOT, "kb")
 
 ALL_MAKES = [
