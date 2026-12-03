@@ -74,6 +74,7 @@ flowchart LR
 
 ---
 
-## 4. Benchmarks & Evaluation Proofs
+## 4. Benchmarks & Colab RKLLM Export
 
-*Full multi-tier blind evaluation results, training convergence graphs, and side-by-side Stock vs. Fine-Tuned diagnostic proofs will be published in a follow-up benchmark PR once all local and Colab training tiers complete.*
+- **Blind Multi-Make Benchmark Results & Charts:** See [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) for the v1 blind holdout comparison (`Stock Base` vs `Local QLoRA r=32` vs `Colab A100 BF16 r=64`), training convergence curves (`4B` and `Qwen3.5-9B`), and simulated RK3588 NPU final-question latency.
+- **Colab Batch RKLLM v1.3.1 Exporter:** See [colab/cyberdeck_colab_export_rkllm.ipynb](../colab/cyberdeck_colab_export_rkllm.ipynb) for GPU/High-RAM batch conversion of Drive checkpoints to `RK3588` `.rkllm` binaries with compact domain calibration and `drive.flush_and_unmount()` safety.
