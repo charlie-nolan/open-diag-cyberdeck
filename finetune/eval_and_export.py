@@ -7,7 +7,7 @@ Evaluates base vs fine-tuned model on:
   2. Deterministic gates: exact format compliance, faithfulness.check violations, answer_check warnings, conciseness
   3. Blind shuffled A/B quality judging via local `qwen3-next:80b-a3b-instruct-q4_K_M`
 
-Then exports merged HF weights -> `~/subaru_cyberdeck/models/rkllm/<name>_W8A8_RK3588.rkllm`
+Then exports merged HF weights -> `models/rkllm/<name>_W8A8_RK3588.rkllm`
 calibrated on real Cyberdeck multi-make prompts (preserving all original base .rkllm files untouched!).
 """
 import argparse
@@ -22,10 +22,10 @@ import urllib.request
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-sys.path.insert(0, os.path.expanduser("~/cyberdeck_finetune"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_diag_dataset import validate_chat, validate_verdict
 
-ROOT = os.path.expanduser("~/subaru_cyberdeck")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def run_eval_model(model_path, val_rows, role_filter):
@@ -115,7 +115,7 @@ def export_rkllm(hf_dir, name, cal_json, quant_dtype="W8A8", algo="normal"):
     script = f"""
 import json, os, sys
 from rkllm.api import RKLLM
-out = os.path.expanduser("~/subaru_cyberdeck/models/rkllm/{name}_{tag}_RK3588.rkllm")
+out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "rkllm", f"{name}_{tag}_RK3588.rkllm")
 llm = RKLLM()
 ret = llm.load_huggingface(model={hf_dir!r}, model_lora=None, device="cpu", dtype="float32", custom_config=None, load_weight=True)
 assert ret == 0, f"load_huggingface failed: {{ret}}"
@@ -137,9 +137,9 @@ def main():
     ap.add_argument("--ft", required=True)
     ap.add_argument("--name", required=True)
     ap.add_argument("--role", choices=("deep", "fast"), required=True)
-    ap.add_argument("--val-jsonl", default=os.path.expanduser("~/cyberdeck_finetune/data/val_multimake.jsonl"))
-    ap.add_argument("--cal-json", default=os.path.expanduser("~/cyberdeck_finetune/data/calibration_prompts.json"))
-    ap.add_argument("--report", default=os.path.expanduser("~/cyberdeck_finetune/eval_report.md"))
+    ap.add_argument("--val-jsonl", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "val_multimake.jsonl"))
+    ap.add_argument("--cal-json", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "calibration_prompts.json"))
+    ap.add_argument("--report", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "eval_report.md"))
     ap.add_argument("--always-export", action="store_true")
     a = ap.parse_args()
 
