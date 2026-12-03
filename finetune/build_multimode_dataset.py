@@ -835,8 +835,8 @@ TESTDRIVE_CHAT_QS = [
 
 
 def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48, target_debate=24):
-    out_d_p = os.path.join(DATA_DIR, "sft_testdrive_deep.jsonl")
-    out_f_p = os.path.join(DATA_DIR, "sft_testdrive_fast.jsonl")
+    out_d_p = os.path.join(DATA_DIR, "sft_testdrive_v2_deep.jsonl")
+    out_f_p = os.path.join(DATA_DIR, "sft_testdrive_v2_fast.jsonl")
     if os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= 40:
         print(f"[SKIP] Test-drive telemetry pack already built ({out_d_p})", flush=True)
         return load_jsonl(out_d_p), load_jsonl(out_f_p)
@@ -857,14 +857,18 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
                 lambda m: f"{m.group(1)}{float(m.group(2)) + rng.uniform(-0.8, 0.8):.1f}",
                 live_s,
             )
+            j_s = re.sub(
+                r"\b(RPM|LOAD|ECT|MAF|MAP) (\d+(?:\.\d+)?)",
+                lambda m: f"{m.group(1)} {float(m.group(2)) * rng.uniform(0.96, 1.04):.{1 if '.' in m.group(2) else 0}f}",
+                j_s,
+            )
             jittered.append((t, c_str, j_s))
         drv_txt = live_data.drive_summary(jittered, max_rows=10, max_chars=1800)
         if not drv_txt:
             continue
         case_text = bdd.build_case_text(veh, dtcs, "", syms) + "\nTest drive:\n" + drv_txt
         kb_ctx = safe_kb_ctx(make, veh, dtcs, syms)
-        guide = f"[TELEMETRY INTERPRETATION NOTES]\n{physics_note}"
-        full_ctx = f"{kb_ctx}\n\n{guide}".strip() if kb_ctx else guide
+        full_ctx = kb_ctx or ""
         case_dict = {"dtcs": dtcs, "ruled_out": "", "vehicle": veh}
 
         if n_v < target_deep:
@@ -873,7 +877,7 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
             ok_d, _ = bdd.validate_verdict(ans_d, p_d, case_dict, expect_stop=False)
             if ok_d:
                 deep_out.append({
-                    "source": "testdrive_verdict", "pattern": pname, "make": make,
+                    "source": "testdrive_verdict", "pattern": pname, "make": make, "reference": physics_note,
                     "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_d}, {"role": "assistant", "content": ans_d.strip()}],
                 })
                 n_v += 1
@@ -884,7 +888,7 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
             ok_f, _ = validate_chat_v2(ans_f, p_f)
             if ok_f:
                 fast_out.append({
-                    "source": "testdrive_fast", "pattern": pname, "make": make,
+                    "source": "testdrive_fast", "pattern": pname, "make": make, "reference": physics_note,
                     "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_f}, {"role": "assistant", "content": ans_f.strip()}],
                 })
 
@@ -894,7 +898,7 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
             ok_deb, _ = validate_debate(ans_deb, p_deb)
             if ok_deb:
                 deep_out.append({
-                    "source": "testdrive_debate", "pattern": pname, "make": make,
+                    "source": "testdrive_debate", "pattern": pname, "make": make, "reference": physics_note,
                     "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_deb}, {"role": "assistant", "content": ans_deb.strip()}],
                 })
                 n_deb += 1
@@ -912,7 +916,7 @@ def main():
     ap.add_argument("--teacher", default="qwen3.6:35b-a3b-q4_K_M")
     ap.add_argument("--heavy-teacher", default="qwen3.6:35b-a3b-q4_K_M", help="Teacher for Debate & Wildcard (can use qwen3-next:80b-a3b-instruct-q4_K_M)")
     ap.add_argument("--per-make", type=int, default=7)
-    ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2002 subaru forester')")
+    ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2005 honda civic')")
     ap.add_argument("--seed", type=int, default=20261202)
     a = ap.parse_args()
     HOLDOUT_TERMS[:] = [t.lower() for t in a.holdout.split() if t.strip()]

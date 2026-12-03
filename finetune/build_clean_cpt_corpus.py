@@ -90,7 +90,7 @@ def parse_json3(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2002 subaru forester')")
+    ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2005 honda civic')")
     args = ap.parse_args()
     HOLDOUT_TERMS[:] = [t.lower() for t in args.holdout.split() if t.strip()]
     t0 = time.time()

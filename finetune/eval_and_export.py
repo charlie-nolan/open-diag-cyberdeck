@@ -112,10 +112,12 @@ def blind_judge_ab(base_res, ft_res, judge_model="qwen3.6:35b-a3b-q4_K_M"):
 
 def export_rkllm(hf_dir, name, cal_json, quant_dtype="W8A8", algo="normal"):
     tag = quant_dtype.upper()
+    out = os.path.join(ROOT, "models", "rkllm", f"{name}_{tag}_RK3588.rkllm")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     script = f"""
 import json, os, sys
 from rkllm.api import RKLLM
-out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "rkllm", f"{name}_{tag}_RK3588.rkllm")
+out = {out!r}
 llm = RKLLM()
 ret = llm.load_huggingface(model={hf_dir!r}, model_lora=None, device="cpu", dtype="float32", custom_config=None, load_weight=True)
 assert ret == 0, f"load_huggingface failed: {{ret}}"

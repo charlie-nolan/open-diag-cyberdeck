@@ -408,7 +408,7 @@ def main():
     ap.add_argument("--teacher", default="qwen3.6:35b-a3b-q4_K_M")
     ap.add_argument("--target-deep", type=int, default=750)
     ap.add_argument("--target-fast", type=int, default=450)
-    ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2002 subaru forester')")
+    ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2005 honda civic')")
     ap.add_argument("--seed", type=int, default=20261201)
     a = ap.parse_args()
 
