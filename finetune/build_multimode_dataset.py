@@ -29,6 +29,7 @@ sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path
 import answer_check
 import build_diag_dataset as bdd
 import faithfulness
+import live_data
 from ui import prompts as P
 import verdict_steps as VS
 import wildcard_check
@@ -732,6 +733,180 @@ def reformat_v1_fast(rows):
     return out
 
 
+TESTDRIVE_PATTERNS = [
+    ("vacuum_leak", ["P0171"], "rough idle; hissing noise under hood; clears up on highway",
+     [(0, "", "RPM 1150 | SPEED 0 km/h | LOAD 34 % | ECT 32 C | STFT1 12.0 % | LTFT1 14.5 % | MAF 4.1 g/s | MAP 46 kPa | VOLTS 14.2 V"),
+      (180, "P0171", "RPM 740 | SPEED 0 km/h | LOAD 24 % | ECT 88 C | STFT1 9.8 % | LTFT1 15.2 % | MAF 2.3 g/s | MAP 42 kPa | VOLTS 14.1 V"),
+      (360, "P0171", "RPM 750 | SPEED 0 km/h | LOAD 25 % | ECT 90 C | STFT1 10.5 % | LTFT1 15.6 % | MAF 2.2 g/s | MAP 43 kPa | VOLTS 14.1 V"),
+      (540, "P0171", "RPM 2150 | SPEED 88 km/h | LOAD 42 % | ECT 90 C | STFT1 -1.2 % | LTFT1 4.8 % | MAF 16.5 g/s | MAP 52 kPa | VOLTS 14.1 V"),
+      (720, "P0171", "RPM 2300 | SPEED 96 km/h | LOAD 45 % | ECT 91 C | STFT1 -0.8 % | LTFT1 3.9 % | MAF 18.2 g/s | MAP 55 kPa | VOLTS 14.1 V"),
+      (900, "P0171", "RPM 3900 | SPEED 105 km/h | LOAD 82 % | ECT 92 C | STFT1 0.5 % | LTFT1 2.1 % | MAF 52.0 g/s | MAP 91 kPa | VOLTS 14.0 V")],
+     "Idle fuel trims are heavily positive (+25% total) under high manifold vacuum, then collapse to normal (+3%) at cruise and high load—classic unmetered air / vacuum leak downstream of the MAF."),
+    ("weak_fuel_pump", ["P0171", "P0300"], "hesitates and bucks merging onto highway; idles fine",
+     [(0, "", "RPM 760 | SPEED 0 km/h | LOAD 22 % | ECT 86 C | STFT1 1.2 % | LTFT1 2.4 % | MAF 3.1 g/s | MAP 33 kPa | VOLTS 14.2 V"),
+      (200, "", "RPM 750 | SPEED 0 km/h | LOAD 23 % | ECT 89 C | STFT1 0.8 % | LTFT1 2.8 % | MAF 3.0 g/s | MAP 32 kPa | VOLTS 14.2 V"),
+      (420, "P0171", "RPM 2200 | SPEED 92 km/h | LOAD 46 % | ECT 90 C | STFT1 8.6 % | LTFT1 7.9 % | MAF 17.4 g/s | MAP 54 kPa | VOLTS 14.1 V"),
+      (640, "P0171 P0300", "RPM 3800 | SPEED 108 km/h | LOAD 84 % | ECT 92 C | STFT1 15.4 % | LTFT1 11.8 % | MAF 49.5 g/s | MAP 93 kPa | VOLTS 14.1 V"),
+      (840, "P0171 P0300", "RPM 4100 | SPEED 112 km/h | LOAD 88 % | ECT 93 C | STFT1 17.1 % | LTFT1 12.4 % | MAF 54.2 g/s | MAP 95 kPa | VOLTS 14.0 V")],
+     "Trims are completely normal at idle (+3.6%) but climb severely as fuel demand rises (+16.5% cruise, +29.5% under high load with P0300)—classic fuel delivery starvation (weak fuel pump, restricted filter, or failing regulator)."),
+    ("skewed_maf", ["P0171", "P0174"], "sluggish acceleration; lean codes on both banks",
+     [(0, "", "RPM 740 | SPEED 0 km/h | LOAD 21 % | ECT 88 C | STFT1 2.1 % | LTFT1 3.0 % | MAF 2.8 g/s | MAP 33 kPa | VOLTS 14.2 V"),
+      (240, "P0171", "RPM 2100 | SPEED 85 km/h | LOAD 44 % | ECT 90 C | STFT1 6.8 % | LTFT1 8.9 % | MAF 11.2 g/s | MAP 55 kPa | VOLTS 14.1 V"),
+      (480, "P0171 P0174", "RPM 2400 | SPEED 98 km/h | LOAD 49 % | ECT 90 C | STFT1 8.4 % | LTFT1 9.7 % | MAF 12.8 g/s | MAP 59 kPa | VOLTS 14.1 V"),
+      (720, "P0171 P0174", "RPM 4200 | SPEED 110 km/h | LOAD 85 % | ECT 91 C | STFT1 11.5 % | LTFT1 10.8 % | MAF 26.4 g/s | MAP 92 kPa | VOLTS 14.1 V")],
+     "Both banks go progressively leaner with higher airflow while MAF g/s stays abnormally low at high load—points to a contaminated/skewed MAF sensor (or fuel delivery; volumetric efficiency / fuel pressure test separates them)."),
+    ("leaking_injector_rich", ["P0172"], "rough idle; fuel smell at tailpipe; hard hot restart",
+     [(0, "P0172", "RPM 720 | SPEED 0 km/h | LOAD 24 % | ECT 88 C | STFT1 -10.4 % | LTFT1 -11.8 % | MAF 3.4 g/s | MAP 34 kPa | VOLTS 14.1 V"),
+      (220, "P0172", "RPM 710 | SPEED 0 km/h | LOAD 25 % | ECT 90 C | STFT1 -9.6 % | LTFT1 -12.2 % | MAF 3.3 g/s | MAP 34 kPa | VOLTS 14.1 V"),
+      (480, "P0172", "RPM 2200 | SPEED 90 km/h | LOAD 43 % | ECT 90 C | STFT1 -1.5 % | LTFT1 -3.2 % | MAF 17.1 g/s | MAP 52 kPa | VOLTS 14.2 V"),
+      (720, "P0172", "RPM 3700 | SPEED 104 km/h | LOAD 79 % | ECT 91 C | STFT1 0.2 % | LTFT1 -1.8 % | MAF 48.0 g/s | MAP 89 kPa | VOLTS 14.1 V")],
+     "Severely negative trims at idle (-22% pulling fuel) that clean up at cruise/high load point to excess unmetered fuel at low airflow—leaking injector, leaking fuel pressure regulator diaphragm, or stuck-open EVAP purge valve."),
+    ("stuck_open_thermostat", ["P0128"], "weak cabin heat; temp gauge stays low on highway",
+     [(0, "", "RPM 1100 | SPEED 0 km/h | LOAD 32 % | ECT 21 C | STFT1 1.8 % | LTFT1 2.1 % | VOLTS 14.3 V"),
+      (240, "", "RPM 1800 | SPEED 60 km/h | LOAD 36 % | ECT 49 C | STFT1 2.0 % | LTFT1 2.3 % | VOLTS 14.2 V"),
+      (480, "", "RPM 2250 | SPEED 95 km/h | LOAD 44 % | ECT 63 C | STFT1 2.4 % | LTFT1 2.6 % | VOLTS 14.2 V"),
+      (780, "P0128", "RPM 2300 | SPEED 100 km/h | LOAD 45 % | ECT 61 C | STFT1 2.5 % | LTFT1 2.8 % | VOLTS 14.2 V"),
+      (1020, "P0128", "RPM 760 | SPEED 0 km/h | LOAD 23 % | ECT 71 C | STFT1 1.9 % | LTFT1 2.5 % | VOLTS 14.1 V")],
+     "Coolant stalls at 61-63 C during sustained highway cruise and actually rises slightly to 71 C when stopped at idle—classic thermostat stuck open (confirm upper hose warms early and verify ECT sensor accuracy vs IR thermometer)."),
+    ("radiator_fan_failure", [], "temperature climbs in stop-and-go traffic; cools right down on highway; no codes",
+     [(0, "", "RPM 780 | SPEED 0 km/h | LOAD 23 % | ECT 84 C | STFT1 1.1 % | LTFT1 1.4 % | VOLTS 14.1 V"),
+      (240, "", "RPM 2200 | SPEED 92 km/h | LOAD 44 % | ECT 89 C | STFT1 0.9 % | LTFT1 1.5 % | VOLTS 14.1 V"),
+      (480, "", "RPM 2300 | SPEED 96 km/h | LOAD 45 % | ECT 90 C | STFT1 0.7 % | LTFT1 1.4 % | VOLTS 14.1 V"),
+      (720, "", "RPM 760 | SPEED 0 km/h | LOAD 25 % | ECT 106 C | STFT1 1.4 % | LTFT1 1.6 % | VOLTS 14.0 V"),
+      (900, "", "RPM 750 | SPEED 0 km/h | LOAD 26 % | ECT 113 C | STFT1 1.8 % | LTFT1 1.7 % | VOLTS 13.9 V"),
+      (1080, "", "RPM 2100 | SPEED 85 km/h | LOAD 42 % | ECT 92 C | STFT1 0.8 % | LTFT1 1.5 % | VOLTS 14.1 V")],
+     "Coolant holds steady at 89-92 C whenever ram airflow is present at cruise, but climbs rapidly to 113 C at idle—points straight to cooling fan / fan relay / fan controller failure (not a stuck thermostat or blocked radiator core)."),
+    ("overheat_under_load", [], "overheats climbing hills and on highway; stays okay idling around town; no codes",
+     [(0, "", "RPM 750 | SPEED 0 km/h | LOAD 22 % | ECT 88 C | VOLTS 14.1 V"),
+      (240, "", "RPM 760 | SPEED 0 km/h | LOAD 23 % | ECT 91 C | VOLTS 14.1 V"),
+      (540, "", "RPM 2350 | SPEED 102 km/h | LOAD 48 % | ECT 104 C | VOLTS 14.0 V"),
+      (780, "", "RPM 3400 | SPEED 108 km/h | LOAD 82 % | ECT 115 C | VOLTS 13.9 V"),
+      (960, "", "RPM 780 | SPEED 0 km/h | LOAD 23 % | ECT 96 C | VOLTS 14.0 V")],
+     "Stable at idle (88-91 C) but spikes to 115 C under highway/high-load heat rejection—points to restricted coolant flow (partially stuck thermostat, plugged radiator core, worn water pump impeller) or combustion gas intrusion under load."),
+    ("alternator_drop_hot", ["C1241", "U0100"], "dash lights flicker after 15 min driving; ABS/network codes appear warm",
+     [(0, "", "RPM 950 | SPEED 0 km/h | LOAD 28 % | ECT 34 C | VOLTS 14.2 V"),
+      (240, "", "RPM 2150 | SPEED 88 km/h | LOAD 43 % | ECT 88 C | VOLTS 13.7 V"),
+      (540, "", "RPM 2200 | SPEED 90 km/h | LOAD 44 % | ECT 91 C | VOLTS 12.4 V"),
+      (780, "C1241", "RPM 740 | SPEED 0 km/h | LOAD 26 % | ECT 92 C | VOLTS 11.6 V"),
+      (960, "C1241 U0100", "RPM 750 | SPEED 0 km/h | LOAD 26 % | ECT 92 C | VOLTS 11.3 V")],
+     "System voltage starts healthy at 14.2 V cold, then sags progressively to 11.3 V once heat-soaked, triggering low-voltage ABS/CAN communication codes (C1241, U0100) only after voltage collapses—diagnose charging system/voltage drop first before touching ABS/CAN modules."),
+    ("dead_upstream_o2", ["P0134"], "poor mpg; check engine light turns on 5-10 min after cold start",
+     [(0, "", "RPM 1100 | SPEED 0 km/h | LOAD 31 % | ECT 28 C | O2 B1S1 0.45 V | STFT1 0.0 % | LTFT1 1.2 % | VOLTS 14.2 V"),
+      (240, "", "RPM 750 | SPEED 0 km/h | LOAD 23 % | ECT 87 C | O2 B1S1 0.45 V | STFT1 0.0 % | LTFT1 1.2 % | VOLTS 14.1 V"),
+      (480, "P0134", "RPM 2200 | SPEED 90 km/h | LOAD 44 % | ECT 90 C | O2 B1S1 0.45 V | STFT1 0.0 % | LTFT1 1.2 % | VOLTS 14.1 V"),
+      (720, "P0134", "RPM 3500 | SPEED 105 km/h | LOAD 78 % | ECT 91 C | O2 B1S1 0.46 V | STFT1 0.0 % | LTFT1 1.2 % | VOLTS 14.1 V")],
+     "Upstream O2 sensor stays flatlined at bias voltage (~0.45 V) with STFT frozen at 0.0% across warm idle, cruise, and high load—ECU stays open-loop due to dead O2 sensor, heater failure, or open signal/ground circuit."),
+    ("plugged_catalyst", ["P0420", "P0300"], "won't rev past 3500 RPM on hills; feels choked out under full throttle; idles okay",
+     [(0, "", "RPM 750 | SPEED 0 km/h | LOAD 23 % | ECT 88 C | STFT1 1.4 % | LTFT1 2.1 % | MAF 3.1 g/s | MAP 34 kPa | VOLTS 14.1 V"),
+      (240, "P0420", "RPM 2100 | SPEED 84 km/h | LOAD 49 % | ECT 90 C | STFT1 2.2 % | LTFT1 3.0 % | MAF 13.1 g/s | MAP 64 kPa | VOLTS 14.1 V"),
+      (480, "P0420 P0300", "RPM 3300 | SPEED 86 km/h | LOAD 89 % | ECT 92 C | STFT1 -3.5 % | LTFT1 2.8 % | MAF 21.0 g/s | MAP 95 kPa | VOLTS 14.1 V"),
+      (720, "P0420 P0300", "RPM 3400 | SPEED 82 km/h | LOAD 92 % | ECT 94 C | STFT1 -4.1 % | LTFT1 2.6 % | MAF 20.4 g/s | MAP 97 kPa | VOLTS 14.0 V")],
+     "Normal idle breathing (34 kPa MAP), but under high load MAP pegs near atmospheric (95-97 kPa) while MAF refuses to climb (~20 g/s) and power chokes out—classic exhaust restriction / plugged catalytic converter (confirm with backpressure gauge at upstream O2 port)."),
+    ("heat_soak_misfire", ["P0302"], "runs smooth cold; starts shaking and sets cyl 2 misfire only after fully warmed up",
+     [(0, "", "RPM 1050 | SPEED 0 km/h | LOAD 30 % | ECT 24 C | STFT1 1.0 % | LTFT1 1.8 % | VOLTS 14.3 V"),
+      (240, "", "RPM 2100 | SPEED 80 km/h | LOAD 41 % | ECT 76 C | STFT1 0.8 % | LTFT1 1.9 % | VOLTS 14.2 V"),
+      (540, "P0302", "RPM 2200 | SPEED 88 km/h | LOAD 44 % | ECT 91 C | STFT1 4.2 % | LTFT1 2.1 % | VOLTS 14.1 V"),
+      (780, "P0302", "RPM 740 | SPEED 0 km/h | LOAD 26 % | ECT 92 C | STFT1 5.1 % | LTFT1 2.3 % | VOLTS 14.1 V")],
+     "Clean operation cold and warming up with healthy trims, then single-cylinder P0302 triggers strictly once heat-soaked at 91-92 C—classic thermal failure in cylinder 2 ignition coil winding or injector coil (swap cyl 2 coil to another cylinder and re-drive to see if misfire follows)."),
+    ("healthy_warmup_baseline", [], "intermittent clunk over bumps; customer worried cold idle RPM was high at startup",
+     [(0, "", "RPM 1250 | SPEED 0 km/h | LOAD 33 % | ECT 19 C | STFT1 2.1 % | LTFT1 1.4 % | MAF 4.6 g/s | MAP 38 kPa | VOLTS 14.3 V"),
+      (240, "", "RPM 740 | SPEED 0 km/h | LOAD 22 % | ECT 88 C | STFT1 0.6 % | LTFT1 1.5 % | MAF 2.9 g/s | MAP 32 kPa | VOLTS 14.2 V"),
+      (540, "", "RPM 2150 | SPEED 90 km/h | LOAD 42 % | ECT 90 C | STFT1 -0.4 % | LTFT1 1.6 % | MAF 16.8 g/s | MAP 51 kPa | VOLTS 14.2 V"),
+      (840, "", "RPM 3600 | SPEED 106 km/h | LOAD 79 % | ECT 91 C | STFT1 0.9 % | LTFT1 1.5 % | MAF 48.5 g/s | MAP 89 kPa | VOLTS 14.1 V")],
+     "Engine telemetry is completely healthy across cold start, warm idle, cruise, and high load (normal fast-idle warmup, coolant stabilizes 88-91 C, trims within +/-2%, voltage 14.1-14.3 V)—do NOT chase engine/fuel faults; focus strictly on mechanical suspension/chassis inspection for the clunk."),
+]
+
+TESTDRIVE_VEHICLES = [
+    ("chevrolet", "2008 Chevrolet Silverado 1500 5.3L"), ("toyota", "2011 Toyota Camry 2.5L"),
+    ("honda", "2010 Honda CR-V 2.4L"), ("ford", "2012 Ford F-150 3.5L"),
+    ("nissan", "2009 Nissan Altima 2.5L"), ("jeep", "2011 Jeep Wrangler 3.8L"),
+    ("dodge", "2010 Dodge Charger 3.5L"), ("subaru", "2008 Subaru Outback 2.5L"),
+    ("hyundai", "2013 Hyundai Sonata 2.4L"), ("mazda", "2010 Mazda 3 2.0L"),
+    ("volkswagen", "2011 Volkswagen Jetta 2.5L"), ("bmw", "2009 BMW 328i 3.0L"),
+    ("gmc", "2007 GMC Sierra 1500 5.3L"), ("kia", "2012 Kia Sorento 2.4L"),
+    ("acura", "2008 Acura TL 3.2L"), ("lexus", "2009 Lexus RX350 3.5L"),
+]
+
+TESTDRIVE_CHAT_QS = [
+    "Look at how the numbers shifted between idle, cruise, and high load on that test drive — what pattern stands out and what's my first check?",
+    "Does this test-drive log point to a vacuum leak, fuel delivery, cooling, or an electrical issue — and how can you tell from the condition breakdown?",
+    "Walk me through what changed over the course of that drive and what cheap test confirms it right now.",
+]
+
+
+def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48, target_debate=24):
+    out_d_p = os.path.join(DATA_DIR, "sft_testdrive_deep.jsonl")
+    out_f_p = os.path.join(DATA_DIR, "sft_testdrive_fast.jsonl")
+    if os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= 40:
+        print(f"[SKIP] Test-drive telemetry pack already built ({out_d_p})", flush=True)
+        return load_jsonl(out_d_p), load_jsonl(out_f_p)
+
+    deep_out, fast_out = [], []
+    n_v = n_deb = 0
+    print(f"\n=== [5c/6] Building Test-Drive Live Telemetry Time-Series Pack (12 patterns x multi-make) ===", flush=True)
+    combos = [(pat, veh) for pat in TESTDRIVE_PATTERNS for veh in TESTDRIVE_VEHICLES]
+    rng.shuffle(combos)
+
+    for idx, ((pname, dtcs, syms, samples, physics_note), (make, veh)) in enumerate(combos, 1):
+        if n_v >= target_deep and len(fast_out) >= target_fast and n_deb >= target_debate:
+            break
+        jittered = []
+        for t, c_str, live_s in samples:
+            j_s = re.sub(
+                r"([SL]TFT1 )([+-]?\d+\.\d+)",
+                lambda m: f"{m.group(1)}{float(m.group(2)) + rng.uniform(-0.8, 0.8):.1f}",
+                live_s,
+            )
+            jittered.append((t, c_str, j_s))
+        drv_txt = live_data.drive_summary(jittered, max_rows=10, max_chars=1800)
+        if not drv_txt:
+            continue
+        case_text = bdd.build_case_text(veh, dtcs, "", syms) + "\nTest drive:\n" + drv_txt
+        kb_ctx = safe_kb_ctx(make, veh, dtcs, syms)
+        guide = f"[TELEMETRY INTERPRETATION NOTES]\n{physics_note}"
+        full_ctx = f"{kb_ctx}\n\n{guide}".strip() if kb_ctx else guide
+        case_dict = {"dtcs": dtcs, "ruled_out": "", "vehicle": veh}
+
+        if n_v < target_deep:
+            p_d = P.verdict_pass1_prompt("", case_text, full_ctx, most=3, flagged=False, gate=False)
+            ans_d = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_d}], temperature=0.2, num_predict=920, num_ctx=4096)
+            ok_d, _ = bdd.validate_verdict(ans_d, p_d, case_dict, expect_stop=False)
+            if ok_d:
+                deep_out.append({
+                    "source": "testdrive_verdict", "pattern": pname, "make": make,
+                    "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_d}, {"role": "assistant", "content": ans_d.strip()}],
+                })
+                n_v += 1
+
+        if len(fast_out) < target_fast:
+            p_f = P.chat_prompt(case_text, full_ctx, rng.choice(TESTDRIVE_CHAT_QS))
+            ans_f = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_f}], temperature=0.25, num_predict=360, num_ctx=4096)
+            ok_f, _ = validate_chat_v2(ans_f, p_f)
+            if ok_f:
+                fast_out.append({
+                    "source": "testdrive_fast", "pattern": pname, "make": make,
+                    "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_f}, {"role": "assistant", "content": ans_f.strip()}],
+                })
+
+        if n_deb < target_debate and pname in ("vacuum_leak", "weak_fuel_pump", "skewed_maf", "radiator_fan_failure", "overheat_under_load", "plugged_catalyst"):
+            p_deb = P.debate_prompt(case_text, full_ctx, "Weigh the competing causes based on how the test-drive telemetry shifted across idle, cruise, and high load.", asked=True)
+            ans_deb = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_deb}], temperature=0.25, num_predict=920, num_ctx=4096)
+            ok_deb, _ = validate_debate(ans_deb, p_deb)
+            if ok_deb:
+                deep_out.append({
+                    "source": "testdrive_debate", "pattern": pname, "make": make,
+                    "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_deb}, {"role": "assistant", "content": ans_deb.strip()}],
+                })
+                n_deb += 1
+
+        if idx % 20 == 0:
+            print(f"  [TEST-DRIVE {idx}/{len(combos)}] verdict={n_v}/{target_deep} fast={len(fast_out)}/{target_fast} debate={n_deb}/{target_debate}", flush=True)
+
+    write_jsonl(out_d_p, deep_out)
+    write_jsonl(out_f_p, fast_out)
+    return deep_out, fast_out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--teacher", default="qwen3.6:35b-a3b-q4_K_M")
@@ -753,9 +928,10 @@ def main():
     modes_d = build_debate_wildcard_handoff_pack(a.heavy_teacher, rng, v1_deep)
     sop_d = build_sop_pack(a.teacher, rng)
     field_f = build_field_curveballs_pack(a.teacher, rng, v1_fast)
+    td_d, td_f = build_testdrive_telemetry_pack(a.teacher, rng)
 
-    deep_v2 = reformat_v1_deep(v1_deep) + yt_d + nc_d + se_d + modes_d + sop_d
-    fast_v2 = reformat_v1_fast(v1_fast) + yt_f + nc_f + se_f + field_f
+    deep_v2 = reformat_v1_deep(v1_deep) + yt_d + nc_d + se_d + modes_d + sop_d + td_d
+    fast_v2 = reformat_v1_fast(v1_fast) + yt_f + nc_f + se_f + field_f + td_f
     write_jsonl(os.path.join(DATA_DIR, "sft_deep_v2.jsonl"), deep_v2)
     write_jsonl(os.path.join(DATA_DIR, "sft_fast_v2.jsonl"), fast_v2)
 
@@ -778,6 +954,7 @@ def main():
         f"  Deb/Wild/Step : {len(modes_d)}\n"
         f"  SOP           : {len(sop_d)}\n"
         f"  Field /q+piv  : {len(field_f)}\n"
+        f"  Test-Drive TD : deep={len(td_d)}, fast={len(td_f)}\n"
         f"  sft_deep_v2   : {len(deep_v2)} rows\n"
         f"  sft_fast_v2   : {len(fast_v2)} rows\n"
         f"  calib_v2      : {len(calib_512)} RKLLM grq calibration cases",
