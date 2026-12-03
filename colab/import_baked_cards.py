@@ -7,7 +7,7 @@ For each card:
      from the local `kb/<make>.db` (never LLM-written!).
   2. Renders the exact `text` format used by `card_baking/bake_cards.py`.
   3. Writes `kb/cards_<make>.db`, merges cleanly with `INSERT OR REPLACE` into `kb/<make>.db`
-     (preserving any previously baked cards like 1998-2002 Forester!), rebuilds `dtc_card_fts`,
+     (preserving any previously baked cards!), rebuilds `dtc_card_fts`,
      embeds missing `dtc_card` vectors, and updates `kb/<make>.ann.db`.
 """
 import argparse
@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-ROOT = os.path.expanduser("~/subaru_cyberdeck")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KB_DIR = os.path.join(ROOT, "kb")
 PY = os.path.join(ROOT, "venv/bin/python")
 sys.path.insert(0, KB_DIR)

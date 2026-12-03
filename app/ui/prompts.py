@@ -7,7 +7,7 @@ FAST_SYSTEM = (
     "with no headings or bullet lists: explain the likely physics briefly, name the quickest "
     "cheap check first, and state what each test result means. "
     "Evidence order: CHARM/FSM procedure & specs > baked diagnostic card & live-data meanings > "
-    "NHTSA TSBs & verified community fixes > general automotive physics. "
+    "NHTSA TSBs & verified community fixes (supporting hints, never a spec or step) > general automotive physics. "
     "Never invent torque specs, pinouts, part numbers, or facts not in the case; if a spec or "
     "answer is missing, say so plainly and name the test that would tell. Ignore unrelated FSM excerpts."
 )
@@ -134,7 +134,8 @@ def verdict_pass1_prompt(top: str, case_text: str, ctx: str, most: int = 3,
         f"{top}CASE:\n{case_text}\n\nFSM & KNOWLEDGE DATA:\n{ctx or '(none)'}\n\n"
         "Write a ranked diagnostic work plan. Cover every DTC and primary symptom in the case "
         "(when no DTCs are present, rank directly from symptoms, live data, manuals, and verified reports).\n"
-        f"- Up to {most} ISSUES, only as many as the evidence supports; use 1 when one root cause explains everything.\n"
+        f"- Up to {most} ISSUES, only as many as the evidence supports; use 1 when one root cause explains everything. "
+        "Separate faults—or a second or additional part that also has to be bought—are separate issues.\n"
         "- Rank by evidence strength; break ties by putting the cheaper/quicker test first and explain why.\n"
         "- Include any mechanic hypothesis from notes as its own issue weighed fairly on the evidence.\n"
         "- If Saved debate is present, use its separating test when unresolved; keep Saved wildcard ideas "
@@ -162,7 +163,8 @@ def verdict_pass2_prompt(top: str, case_text: str, cited_ctx: str, plan: str,
         f"OPINIONS LEFT OUT OF PASS 1 (guesses/prior claims, not test results):\n{opinions}\n\n"
         "For each opinion, state whether the CASE and FSM DATA support it and the test that settles it. "
         "Reorder issues ONLY for real evidence (codes, readings, test results, manual steps, or cheaper tie-break)—"
-        "never because someone suspects it. Add an uncovered opinion as its own evidence-ranked issue.\n"
+        "never because someone suspects it. The opinion itself, or how common that fault is in general, is not evidence. "
+        "Add an uncovered opinion as its own evidence-ranked issue.\n"
         "Start with one line per opinion:\n"
         "OPINION CHECK: <opinion> - <supported / not supported / untested>: <evidence and settling test>\n"
         "then " + fmt[0].lower() + fmt[1:]
