@@ -34,11 +34,14 @@ class ModelManager:
             self.set_deck_only(True)
 
     def label(self, role):
-        if self.home and role in self.on_pc:
-            return f"PC {self.cfg[f'home_{role}']}"
-        if self.home and self.pc_why:
-            return f"deck {self._local_label(role)} ({self.pc_why})"
-        return self._local_label(role)
+        with self._lock:
+            if self.home and role in self.on_pc:
+                return f"PC {self.cfg[f'home_{role}']}"
+            if self.home and self.pc_why:
+                return f"deck {self._local_label(role)} ({self.pc_why})"
+            if self.home:
+                return f"PC {self.cfg[f'home_{role}']} (checked at your first question)"
+            return self._local_label(role)
 
     def _local_label(self, role):
         if self.backend == "cli":
@@ -72,23 +75,34 @@ class ModelManager:
         return OllamaModel(name, system_prompt=system, url=self.cfg["home_url"], temperature=temp,
                            enable_thinking=role == "think", num_ctx=self.cfg["home_context_len"], options=opts)
 
+    def _evict(self, role):
+        m = self.models.pop(role, None)
+        self.on_pc.discard(role)
+        if m is not None:
+            m.release()
+
+    def get_loaded(self, role):
+        with self._lock:
+            return self.models.get(role)
+
     def set_deck_only(self, on):
         """DECK ONLY on: drop any PC models and answer with the deck's. Off: the PC is checked at the next question."""
         with self._lock:
             self.deck_only = bool(on)
             for role in list(self.on_pc):
-                self.models.pop(role, None)
+                self._evict(role)
             self.on_pc.clear()
             self.pc_checked.clear()
             self.pc_why = "DECK ONLY" if on else ""
 
     def pc_failed(self, role):
         """A PC model stopped answering mid-job: drop it so the next request checks again (or uses the deck)."""
-        if role in self.on_pc:
-            self.on_pc.discard(role)
-            self.models.pop(role, None)
-            self.pc_why = "PC stopped answering"
-            self.pc_checked[role] = time.time()
+        with self._lock:
+            if role in self.on_pc:
+                self.on_pc.discard(role)
+                self.models.pop(role, None)
+                self.pc_why = "PC stopped answering"
+                self.pc_checked[role] = time.time()
 
     def get(self, role):
         with self._lock:
@@ -98,9 +112,7 @@ class ModelManager:
         if self.home and not self.deck_only and role not in self.on_pc and time.time() - self.pc_checked.get(role, 0) > 60:
             m = self._pc_model(role)
             if m is not None:
-                old = self.models.pop(role, None)
-                if old is not None:
-                    old.release()
+                self._evict(role)
                 self.models[role] = m
                 self.on_pc.add(role)
                 return m
@@ -118,12 +130,12 @@ class ModelManager:
                 return self.get(role)
         for other in list(self.models):
             if not self.keep_both or domain == 0 and role != "fast" or {role, other} == {"deep", "think"}:
-                self.models.pop(other).release()
+                self._evict(other)
         if need and self.models and mem_available_gb() < need:
             print(f"models: {mem_available_gb():.1f} GB free, {need:.1f} GB needed to load {role}: "
                   f"unloading {', '.join(self.models)} first")
             for other in list(self.models):
-                self.models.pop(other).release()
+                self._evict(other)
         system = FAST_SYSTEM if role == "fast" else DEEP_SYSTEM
         temp = {"fast": 0.4, "deep": 0.1, "think": 0.6}[role]
         think = role == "think"
@@ -140,7 +152,7 @@ class ModelManager:
                 m = None
                 if self.models:
                     for other in list(self.models):
-                        self.models.pop(other).release()
+                        self._evict(other)
                     try:
                         m = load()
                     except RuntimeError as e2:
@@ -187,7 +199,7 @@ class ModelManager:
             cache = {}
         if key not in cache:
             for other in list(self.models):
-                self.models.pop(other).release()
+                self._evict(other)
             tried = []
             verdict = {"domain": None, "why": ""}
             for domain in (1, 0):
@@ -212,6 +224,5 @@ class ModelManager:
 
     def release_all(self):
         with self._lock:
-            for m in self.models.values():
-                m.release()
-            self.models.clear()
+            for other in list(self.models):
+                self._evict(other)

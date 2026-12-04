@@ -156,7 +156,7 @@ class ChatScreen:
             q = msg.split(" ", 1)[1]
             self._say(self.txt_chat, "", T.FOREST_TEXT, who="Deck")
             self._run("fast", prompts.quick_question_prompt(q), self.txt_chat,
-                      lambda t: None, keep_history=False)
+                      lambda t: None, keep_history=False, check=False)
             return
         if low.startswith("/"):
             self._say(self.txt_chat, "  commands: /maintenance (opens the MAINTENANCE screen), /chart [codes], /common, /torque <part>, /fsm <words>, /fluids <system>, /part <name or number>, /debate [q] (or end your text with /debate), /save, /wildcard [q], /savewild, /q <text>",
@@ -169,7 +169,6 @@ class ChatScreen:
         if not self.chat_started:
             self.chat_hist = []
             self.chat_started = True
-        anchor = " ".join(x for x in (self.session.get("dtcs"), self.session.get("symptoms")) if x)
         recent = " ".join(u for u, _ in self.chat_hist[-2:])
 
         def go(ctx):
@@ -196,9 +195,10 @@ class ChatScreen:
                     self.chat_hist.append((msg, t.strip()[:600]))
 
             self._say(self.txt_chat, "", T.FOREST_TEXT, who="Deck")
-            self._run(role, prompt, self.txt_chat, done, keep_history=False)
+            self._run(role, prompt, self.txt_chat, done, keep_history=False, max_new_tokens=480)
 
-        self._lookup(f"{anchor} {recent} {msg}".strip(), 5000, go, scraped=True, verified_only=True)
+        active_dtcs, q_text = self.session.retrieval_query(f"{recent} {msg}".strip())
+        self._lookup(q_text, 5000, go, scraped=True, verified_only=True, dtcs=active_dtcs)
 
     def act_debate(self, question):
         """The competing explanations weighed against the same evidence (no role-played sides).
@@ -213,7 +213,8 @@ class ChatScreen:
             self._say(self.txt_chat, "", T.AMBER, who="Debate")
             self._run(role, prompt, self.txt_chat, self._debate_done, keep_history=False)
 
-        self._lookup(case + " " + question, 4500, go)
+        active_dtcs, q_text = self.session.retrieval_query(question)
+        self._lookup(q_text, 4500, go, dtcs=active_dtcs)
 
     def _rejected_causes(self):
         """Causes the baked card's source check threw out, for this case's codes and car (and why).

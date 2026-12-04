@@ -19,10 +19,22 @@ from transformers import AutoModelForCausalLM, AutoModelForImageTextToText, Auto
 from trl import DPOConfig, DPOTrainer, SFTConfig, SFTTrainer
 
 
+def lora_targets(model_path):
+    base = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+    if "qwen3.5" in model_path.lower() or "qwen3_5" in model_path.lower():
+        return base + ["in_proj_qkv", "in_proj_z", "in_proj_b", "in_proj_a", "out_proj"]
+    return base
+
+
 def _load_model(model_path, **kwargs):
     if "qwen3.5" in model_path.lower() or "qwen3_5" in model_path.lower():
         return AutoModelForImageTextToText.from_pretrained(model_path, **kwargs)
     return AutoModelForCausalLM.from_pretrained(model_path, **kwargs)
+
+
+def _tok_len(tok, msgs):
+    enc = tok.apply_chat_template(msgs, tokenize=True, enable_thinking=False)
+    return len(enc["input_ids"]) if hasattr(enc, "keys") else len(enc)
 
 
 def load_sft_dataset(tok, primary_path, mix_path, mix_ratio, max_len, seed):
@@ -37,9 +49,9 @@ def load_sft_dataset(tok, primary_path, mix_path, mix_ratio, max_len, seed):
     rows = []
     dropped = 0
     for m in combined:
-        n = len(tok.apply_chat_template(m, tokenize=True, enable_thinking=False))
+        n = _tok_len(tok, m)
         if n <= max_len:
-            rows.append({"prompt": m[:-1], "completion": m[-1:]})
+            rows.append({"prompt": m[:-1], "completion": m[-1:], "chat_template_kwargs": {"enable_thinking": False}})
         else:
             dropped += 1
     print(f"[SFT] Loaded {len(rows)} examples (<= {max_len} tok; dropped {dropped} long; primary={len(prim)}, mix={min(len(mix), n_mix)})", flush=True)
@@ -65,6 +77,8 @@ def merge_adapter_cpu(base_path, adapter_dir, out_dir, tok):
     print(f"[merge] Merging {adapter_dir} into {base_path} -> {out_dir}", flush=True)
     base = _load_model(base_path, dtype=torch.bfloat16, device_map={"": "cpu"})
     merged = PeftModel.from_pretrained(base, adapter_dir).merge_and_unload()
+    if hasattr(merged, "generation_config") and merged.generation_config is not None:
+        merged.generation_config.eos_token_id = list(dict.fromkeys([i for i in (tok.eos_token_id, tok.pad_token_id) if isinstance(i, int)]))
     os.makedirs(out_dir, exist_ok=True)
     merged.save_pretrained(out_dir, safe_serialization=True)
     tok.save_pretrained(out_dir)
@@ -104,9 +118,10 @@ def main():
         load_in_4bit=True, bnb_4bit_quant_type="nf4",
         bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_use_double_quant=True,
     )
+    t_mods = lora_targets(a.base)
     peft_cfg = LoraConfig(
         r=a.rank, lora_alpha=a.rank * 2, lora_dropout=0.05, task_type="CAUSAL_LM",
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+        target_modules=t_mods,
     )
 
     if not os.path.isfile(os.path.join(sft_merged, "config.json")):
@@ -148,7 +163,7 @@ def main():
             model = _load_model(sft_merged, quantization_config=bnb, dtype=torch.bfloat16, device_map={"": 0})
             dpo_peft = LoraConfig(
                 r=16, lora_alpha=32, lora_dropout=0.05, task_type="CAUSAL_LM",
-                target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+                target_modules=t_mods,
             )
             dpo_cfg = DPOConfig(
                 output_dir=dpo_adapter,

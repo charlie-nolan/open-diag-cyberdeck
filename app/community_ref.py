@@ -22,7 +22,7 @@ NOTE = "Community reports (Reddit/forums): they suggest what to test; the manual
 DTC_RE = re.compile(r"\b[PCBU][0-3][0-9A-F]{3}\b", re.I)
 
 _CONN_CACHE = {}
-_CONN_LOCK = threading.Lock()
+_CONN_LOCK = threading.RLock()
 _VEC_LOADED = set()
 _ANN_READY = {}
 
@@ -280,41 +280,45 @@ def raw_threads(db, text=None, code=None, model=None, year=None, embed=None, k=5
     p = _raw_db(db)
     if not p:
         return {"threads": [], "note": "no thread file for this make"}
-    c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, check_same_thread=False)
-    _tune_ro(c)
-    if code is None and text:
-        m = DTC_RE.search(text)
-        code = m.group(0).upper() if m else None
-    lists = []
-    q = " OR ".join(x for x in (f'"{code}"' if code else "", _fts(text)) if x)
-    if q:
-        lists.append([r[0] for r in c.execute(
-            "SELECT rowid FROM raw_thread_fts WHERE raw_thread_fts MATCH ? ORDER BY bm25(raw_thread_fts) LIMIT 60",
-            (q,))])
-    if embed is not None and text and _has(c, "raw_thread_vec"):
+    with _CONN_LOCK:
+        c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, check_same_thread=False)
         try:
-            import sqlite_vec
-            c.enable_load_extension(True)
-            sqlite_vec.load(c)
-            lists.append([r[0] for r in c.execute(
-                "SELECT id FROM raw_thread_vec WHERE embedding MATCH vec_int8(?) AND k=60 ORDER BY distance",
-                (embed(text),))])
-        except Exception:
-            pass
-    rrf = {}
-    for lst in lists:
-        for rank, i in enumerate(lst):
-            rrf[i] = rrf.get(i, 0.0) + 1.0 / (60 + rank)
-    if not rrf:
-        return {"threads": [], "note": RAW_NOTE}
-    ids = list(rrf)
-    qm = ",".join("?" * len(ids))
-    order = {"same model and years": 0, "same model": 1, "other or unknown model": 2}
-    out = []
-    for i, title, url, sub, score, tm, ty, body in c.execute(
-            f"SELECT id, title, url, sub, score, tag_models, tag_years, text FROM raw_thread WHERE id IN ({qm})", ids):
-        cm = _car_match(tm, ty, model, year, years_window)
-        out.append({"id": i, "title": title, "url": url, "sub": sub, "score": score, "car_match": cm,
-                    "excerpt": _clip(body, excerpt), "text": body, "_r": (order[cm], -rrf[i])})
-    out.sort(key=lambda t: t.pop("_r"))
-    return {"threads": out[:k], "note": RAW_NOTE}
+            _tune_ro(c)
+            if code is None and text:
+                m = DTC_RE.search(text)
+                code = m.group(0).upper() if m else None
+            lists = []
+            q = " OR ".join(x for x in (f'"{code}"' if code else "", _fts(text)) if x)
+            if q:
+                lists.append([r[0] for r in c.execute(
+                    "SELECT rowid FROM raw_thread_fts WHERE raw_thread_fts MATCH ? ORDER BY bm25(raw_thread_fts) LIMIT 60",
+                    (q,))])
+            if embed is not None and text and _has(c, "raw_thread_vec"):
+                try:
+                    import sqlite_vec
+                    c.enable_load_extension(True)
+                    sqlite_vec.load(c)
+                    lists.append([r[0] for r in c.execute(
+                        "SELECT id FROM raw_thread_vec WHERE embedding MATCH vec_int8(?) AND k=60 ORDER BY distance",
+                        (embed(text),))])
+                except Exception:
+                    pass
+            rrf = {}
+            for lst in lists:
+                for rank, i in enumerate(lst):
+                    rrf[i] = rrf.get(i, 0.0) + 1.0 / (60 + rank)
+            if not rrf:
+                return {"threads": [], "note": RAW_NOTE}
+            ids = list(rrf)
+            qm = ",".join("?" * len(ids))
+            order = {"same model and years": 0, "same model": 1, "other or unknown model": 2}
+            out = []
+            for i, title, url, sub, score, tm, ty, body in c.execute(
+                    f"SELECT id, title, url, sub, score, tag_models, tag_years, text FROM raw_thread WHERE id IN ({qm})", ids):
+                cm = _car_match(tm, ty, model, year, years_window)
+                out.append({"id": i, "title": title, "url": url, "sub": sub, "score": score, "car_match": cm,
+                            "excerpt": _clip(body, excerpt), "text": body, "_r": (order[cm], -rrf[i])})
+            out.sort(key=lambda t: t.pop("_r"))
+            return {"threads": out[:k], "note": RAW_NOTE}
+        finally:
+            c.close()

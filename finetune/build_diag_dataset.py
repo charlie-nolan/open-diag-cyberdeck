@@ -65,14 +65,14 @@ DEEP_SYSTEM = (
 )
 
 TELEM_SCENARIOS = [
-    ("lean_idle", "RPM=750, COOLANT_TEMP=88 C, SHORT_FUEL_TRIM_1=14.8 %, LONG_FUEL_TRIM_1=19.5 %, MAF=2.6 g/s, INTAKE_PRESSURE=36 kPa, CONTROL_MODULE_VOLTAGE=14.1 V"),
-    ("rich_idle", "RPM=720, COOLANT_TEMP=89 C, SHORT_FUEL_TRIM_1=-12.5 %, LONG_FUEL_TRIM_1=-16.4 %, MAF=4.8 g/s, CONTROL_MODULE_VOLTAGE=14.0 V"),
-    ("cold_thermostat", "RPM=780, COOLANT_TEMP=62 C, ENGINE_RUN_TIME=1420 s, SHORT_FUEL_TRIM_1=2.3 %, LONG_FUEL_TRIM_1=3.1 %, CONTROL_MODULE_VOLTAGE=14.2 V"),
-    ("overheat", "RPM=850, COOLANT_TEMP=114 C, INTAKE_TEMP=45 C, CONTROL_MODULE_VOLTAGE=13.9 V"),
-    ("no_charge", "RPM=800, COOLANT_TEMP=85 C, CONTROL_MODULE_VOLTAGE=11.6 V, SHORT_FUEL_TRIM_1=1.5 %, LONG_FUEL_TRIM_1=0.8 %"),
-    ("weak_vacuum", "RPM=760, COOLANT_TEMP=87 C, INTAKE_PRESSURE=54 kPa, SHORT_FUEL_TRIM_1=11.7 %, LONG_FUEL_TRIM_1=15.6 %, CONTROL_MODULE_VOLTAGE=14.1 V"),
-    ("normal_warm", "RPM=740, COOLANT_TEMP=89 C, SHORT_FUEL_TRIM_1=0.8 %, LONG_FUEL_TRIM_1=1.6 %, INTAKE_PRESSURE=31 kPa, CONTROL_MODULE_VOLTAGE=14.2 V"),
-    ("dead_o2", "RPM=750, COOLANT_TEMP=90 C, O2_B1S1=0.45 V, SHORT_FUEL_TRIM_1=0.0 %, LONG_FUEL_TRIM_1=1.5 %, CONTROL_MODULE_VOLTAGE=14.1 V"),
+    ("lean_idle", "RPM 750 | ECT 88 C | STFT1 14.8 % | LTFT1 19.5 % | MAF 2.6 g/s | MAP 36 kPa | VOLTS 14.1 V"),
+    ("rich_idle", "RPM 720 | ECT 89 C | STFT1 -12.5 % | LTFT1 -16.4 % | MAF 4.8 g/s | MAP 34 kPa | VOLTS 14.0 V"),
+    ("cold_thermostat", "RPM 780 | ECT 62 C | STFT1 2.3 % | LTFT1 3.1 % | MAP 34 kPa | VOLTS 14.2 V"),
+    ("overheat", "RPM 850 | ECT 114 C | IAT 45 C | VOLTS 13.9 V"),
+    ("no_charge", "RPM 800 | ECT 85 C | VOLTS 11.6 V | STFT1 1.5 % | LTFT1 0.8 %"),
+    ("weak_vacuum", "RPM 760 | ECT 87 C | MAP 54 kPa | STFT1 11.7 % | LTFT1 15.6 % | VOLTS 14.1 V"),
+    ("normal_warm", "RPM 740 | ECT 89 C | STFT1 0.8 % | LTFT1 1.6 % | MAP 31 kPa | VOLTS 14.2 V"),
+    ("dead_o2", "RPM 750 | ECT 90 C | O2 B1S1 0.45 V | STFT1 0.0 % | LTFT1 1.5 % | VOLTS 14.1 V"),
 ]
 
 COMMON_OPINIONS = [
@@ -105,14 +105,22 @@ def ollama_chat(model, system, messages, temperature=0.2, num_predict=700, num_c
         "options": {"temperature": temperature, "num_predict": num_predict, "num_ctx": num_ctx},
         "messages": full_msgs,
     }
-    req = urllib.request.Request(
-        f"{url}/api/chat",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        d = json.loads(resp.read())
-    return (d.get("message") or {}).get("content") or ""
+    raw_body = json.dumps(payload).encode("utf-8")
+    for attempt in range(4):
+        req = urllib.request.Request(
+            f"{url}/api/chat",
+            data=raw_body,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                d = json.loads(resp.read())
+            return (d.get("message") or {}).get("content") or ""
+        except Exception as exc:
+            wait = (attempt + 1) * 5
+            print(f"  [ollama retry {attempt+1}/4] {type(exc).__name__}: {exc} (sleep {wait}s)", flush=True)
+            time.sleep(wait)
+    return ""
 
 
 def parse_verdict_issues(text):
@@ -364,12 +372,8 @@ def sample_raw_cases(rng, per_make_target=55, holdout_terms=None):
 def build_context(db_path, model, year, codes, symptoms):
     ret = Retriever(db_path, model=model, year=year)
     parts = []
-    for cd in codes[:2]:
-        card = ret.card(cd)
-        if card:
-            parts.append(card[:1300])
     q_text = " ".join(codes) + " " + (symptoms or "")
-    fsm_ctx = ret.context_for(q_text, budget=2400)
+    fsm_ctx = ret.context_for(q_text, budget=3600)
     ret.db.close()
     if fsm_ctx:
         parts.append(fsm_ctx)
@@ -463,8 +467,8 @@ def main():
                 hist = ""
                 if roll < 0.14:
                     task = "needs_more_data"
-                    bad_telem = "RPM=0, COOLANT_TEMP=-40 C, CONTROL_MODULE_VOLTAGE=6.2 V"
-                    dc = "DATA CHECK (flags from the deck):\n- LIVE DATA: COOLANT_TEMP -40 C and battery 6.2 V indicate an open sensor or KOEO/dead battery, not a running engine."
+                    bad_telem = "RPM 0 | ECT -40 C | VOLTS 6.2 V"
+                    dc = "DATA CHECK (flags from the deck):\n- LIVE DATA: ECT -40 C and battery 6.2 V indicate an open sensor or KOEO/dead battery, not a running engine."
                     case_t = build_case_text(vehicle, [], bad_telem, "Car runs rough sometimes, no codes pulled yet")
                     prompt = make_verdict_pass1_prompt(case_t, "", gate=True, flagged_block=dc)
                     case_dict = {"ruled_out": "", "history": ""}
