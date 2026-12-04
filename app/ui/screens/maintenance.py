@@ -336,9 +336,11 @@ class MaintenanceScreen:
         case = self.session.case_summary()
         q = question or "What else could this be?"
         rejected = self._rejected_causes()
+        active_dtcs, q_text = self.session.retrieval_query(q)
+        case_gen = getattr(self, "_case_gen", 0)
 
         def go(ctx):
-            forum = getattr(self.retriever, "knowledge", lambda *a, **k: [])(case + " " + q, k=3)
+            forum = getattr(self.retriever, "knowledge", lambda *a, **k: [])(q_text, k=3)
             full_ctx = "\n\n".join(x for x in [
                 ctx,
                 "[FORUM FIXES AND TSBs: other owners, unverified]\n" + "\n\n".join(forum) if forum else "",
@@ -347,7 +349,7 @@ class MaintenanceScreen:
             self._say(self.txt_chat, "", T.PURPLE_TEXT, who="Wildcard (speculative)")
 
             def done(t):
-                if "[LLM error" in t:
+                if "[LLM error" in t or case_gen != getattr(self, "_case_gen", 0):
                     return
                 self.last_wildcard = t.strip()
                 probs = wildcard_check.check(t, case + "\n" + (full_ctx or "") + "\n" + "\n".join(rejected))
@@ -356,10 +358,12 @@ class MaintenanceScreen:
                 self._say(self.txt_chat, "  (not saved: tap SAVE WILDCARD to add these to the case as long shots)",
                           T.MUTED)
 
-            self._run("deep", prompt, self.txt_chat, done, keep_history=False, temperature=0.7)
+            self._run("deep", prompt, self.txt_chat, done, keep_history=False, temperature=0.7, check=False)
 
-        self._lookup(case + " " + q, 4500, go)
+        self._lookup(q_text, 4500, go, dtcs=active_dtcs)
 
     def _debate_done(self, text):
+        if "[LLM error" in text or not text.strip():
+            return
         self.last_debate = text
         self._say(self.txt_chat, "  (not saved: tap SAVE DEBATE to add it to the case)", T.MUTED)

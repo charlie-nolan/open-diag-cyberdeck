@@ -53,26 +53,26 @@ All evaluated contenders (`A`, `B`, `C`) were inferred identically in 4-bit NF4 
 
 ---
 
-## 4. Simulated Orange Pi 5 (RK3588 NPU) Final-Question Latency
+## 4. Simulated Rockchip NPU Latency (1-Shot `-Diag` vs Stock 3-Pass)
 
-Using exact Qwen3 tokenizer counts on the final holdout question of each category, simulated at optimal-temp (`< 65°C`, zero throttling, 3 NPU cores, `librkllmrt.so` v1.3.1) RK3588 NPU profiles (`4B W8A8`: `38 tok/s` prefill / `6.8 tok/s` decode; `4B W4A16_G128`: `52 tok/s` prefill / `12.5 tok/s` decode):
+Using exact Qwen3 tokenizer counts on the final holdout question of each category, comparing the two validated Rockchip deployment profiles (`RK3588 W8A8_G128`: `~4.6–4.8 GB`, `38 tok/s` prefill / `6.8 tok/s` decode; and `RK3576 W4A16_G128` [4-bit NPU]: `~2.5 GB`, `52 tok/s` prefill / `12.5 tok/s` decode — note live `rkllm-toolkit v1.3.1` verification confirmed `w4a16_g128` is supported on `RK3576`/`RK3562`, while `RK3588` supports `w8a8`/`w8a8_g128`/`w8a8_g256`/`w8a8_g512`):
 
 ![Simulated Orange Pi 5 RK3588 NPU Latency](benchmarks/benchmark_op5_npu_speed.png)
 
 | Model | Final Brainstorm Chat (1-Shot) | Final Deep Verdict (Stock 3-Pass vs Diag 1-Shot) |
 |---|---:|---:|
-| **A: Stock Base (`Qwen3-4B`)** | `192 tok` → **24.6s** (`W4A16`) / 40.9s (`W8A8`) | `401 tok` (3-pass) → **77.0s** (`W4A16`) / 127.2s (`W8A8`) |
-| **B: Local 3070 QLoRA (`r=32`)** | `149 tok` → **21.2s** (`W4A16`) / 34.6s (`W8A8`) | `472 tok` (1-shot) → **47.9s** (`W4A16`) / 83.3s (`W8A8`) |
-| **C: Colab A100 BF16 (`r=64`)** | `102 tok` → **17.4s** (`W4A16`) / 27.7s (`W8A8`) | `462 tok` (1-shot) → **47.1s** (`W4A16`) / 81.8s (`W8A8`) |
+| **A: Stock Base (`Qwen3-4B`)** | `192 tok` → `40.9s` (`RK3588 W8A8`) / `24.6s` (`RK3576 W4A16`) | `401 tok` (3-pass) → `127.2s` (`RK3588 W8A8`) / `77.0s` (`RK3576 W4A16`) |
+| **B: Local 3070 QLoRA (`r=32`)** | `149 tok` → `34.6s` (`RK3588 W8A8`) / `21.2s` (`RK3576 W4A16`) | `472 tok` (1-shot) → `83.3s` (`RK3588 W8A8`) / `47.9s` (`RK3576 W4A16`) |
+| **C: Colab A100 BF16 (`r=64`)** | `102 tok` → `27.7s` (`RK3588 W8A8`) / `17.4s` (`RK3576 W4A16`) | `462 tok` (1-shot) → `81.8s` (`RK3588 W8A8`) / `47.1s` (`RK3576 W4A16`) |
 
-Combining **`W4A16_G128` (`grq`)** (~1.8× faster decode than `W8A8`) with fine-tuned **1-shot Final Diagnosis** (eliminating stock multi-step `verdict_steps`) cuts simulated end-to-end verdict wait time from **`127.2s` (`Stock W8A8 3-pass`) → `47.1s–47.9s` (`Diag W4A16 1-shot`)** — a **2.7× wall-clock speedup** alongside a **+40 percentage-point jump** in strict grounding pass rate.
+Eliminating stock multi-step `verdict_steps` with fine-tuned **1-shot `-Diag` verdicts** cuts `RK3588 W8A8` end-to-end verdict wait time from **`127.2s` → `81.8s–83.3s`** on `RK3588` (and `77.0s → 47.1s–47.9s` on `RK3576 W4A16_G128`) alongside a **+40 percentage-point jump** in strict grounding pass rate.
 
 ---
 
 ## 5. Batch RKLLM v1.3.1 Conversion on Colab
 
-To convert merged Hugging Face checkpoints into Orange Pi 5 `.rkllm` binaries without hitting slow multi-day CPU calibration on desktop hardware, use [colab/cyberdeck_colab_export_rkllm.ipynb](../colab/cyberdeck_colab_export_rkllm.ipynb):
+To convert merged Hugging Face checkpoints into Orange Pi 5 `.rkllm` binaries without hitting slow CPU calibration on desktop hardware, use [colab/cyberdeck_colab_export_rkllm.ipynb](../colab/cyberdeck_colab_export_rkllm.ipynb):
 
 - Creates an isolated **Python 3.11** environment via `uv` (bridging Colab's Python 3.13 kernel to Rockchip's `cp311` wheel).
 - Installs the exact **`rkllm-toolkit==1.3.1`** (`release-v1.3.1`) wheel matching the deck's `librkllmrt.so`.
-- Trims domain calibration samples to `<= 900` characters (`32` prompts) and automatically uses `device="cuda"` on Colab GPUs (or `bfloat16` on High-RAM CPU) with `drive.flush_and_unmount()` before shutdown.
+- Targets `RK3588` **`W8A8_G128`** / **`W8A8`** (`normal`) by default (with `TARGET_PLATFORM = 'RK3576'` available for `W4A16_G128` + `grq`), renders 32 domain calibration prompts through each model's own ChatML template, uses `device="cuda"` on Colab GPUs (or `float32` on High-RAM CPU with >=58 GB RAM for 9B), and calls `drive.flush_and_unmount()` before shutdown.

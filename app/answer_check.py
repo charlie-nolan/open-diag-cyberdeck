@@ -19,8 +19,14 @@ _GENERIC = {"connector", "connectors", "harness", "wiring", "wire", "circuit", "
 _REPLACED = re.compile(r"\b(replac\w*|install\w*|new|fitted|rebuilt|swapped)\b", re.I)
 
 
+_TWO_CHAR_AUTO = {"o2", "af", "ac", "ev", "ic", "b1", "b2", "s1", "s2"}
+
+
 def _words(s):
-    return [w for w in re.findall(r"[a-z0-9]{3,}", (s or "").lower())]
+    return [
+        w for w in re.findall(r"[a-z0-9]{2,}", (s or "").lower())
+        if len(w) >= 3 or w in _TWO_CHAR_AUTO or re.fullmatch(r"(?:[a-z]\d|\d[a-z])", w)
+    ]
 
 
 def _named_in(part, text):
@@ -70,6 +76,7 @@ def check(issues, case, r=None):
         return []
     out = []
     good, hist = case.get("ruled_out") or "", case.get("history") or ""
+    notes = case.get("chat_notes") or ""
     for part in _parts(first):
         s = _named_in(part, good)
         if s:
@@ -78,6 +85,11 @@ def check(issues, case, r=None):
         s = _replaced_in(part, hist)
         if s:
             out.append(f"ISSUE 1 blames '{part}', which the history says was replaced or fitted: \"{s[:120]}\". "
+                       "Fine if the fault is that new part itself (wrong size, faulty, fitted wrong); say so.")
+            continue
+        s = _replaced_in(part, notes)
+        if s:
+            out.append(f"ISSUE 1 blames '{part}', which chat notes say was replaced or fitted: \"{s[:120]}\". "
                        "Fine if the fault is that new part itself (wrong size, faulty, fitted wrong); say so.")
             continue
         if r is not None and hasattr(r, "mentions"):

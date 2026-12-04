@@ -34,7 +34,7 @@ DEFAULT_CONFIG = {
     "home_context_len": 16384,
     "keep_both_loaded": "auto",
     "verdict_blind_first": True,
-    "verdict_steps": False,
+    "verdict_steps": "auto",
     "kb_dir": f"{ROOT}/kb",
     "vin_db": f"{ROOT}/kb/vin.db",
     "rom_db": f"{ROOT}/kb/romid.db",

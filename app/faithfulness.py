@@ -173,8 +173,10 @@ def _cited(line, pgs):
         nos = PAGE_RE.findall(c)
         words = set(re.findall(r"[a-z]{4,}", c.lower())) - {"page", "charm", "manual", "card"}
         for p in pgs[1:]:
-            if (nos and set(nos) & p.page_nos) or (words and len(words & set(re.findall(r"[a-z]{4,}", p.label.lower())))
-                                                   >= max(1, len(words) // 2)):
+            nos_ok = bool(set(nos) & p.page_nos) if nos else True
+            pwords = set(re.findall(r"[a-z]{4,}", p.label.lower()))
+            words_ok = (len(words & pwords) >= max(1, len(words) // 2)) if words else True
+            if (nos or words) and nos_ok and words_ok:
                 hit.append(p)
     return hit
 
@@ -182,7 +184,8 @@ def _cited(line, pgs):
 def check(answer, prompt):
     """(problems, found): problems are short lines for items the answer states that no page holds (or that the
     page it cites doesn't hold); found maps each checked item to the page label that backs it."""
-    if not answer:
+    answer = re.sub(r"(?s)<think>.*?</think>", "", answer or "")
+    if not answer.strip():
         return [], {}
     pgs = [_Page(lbl, txt) for lbl, txt in pages(prompt)]
     probs, found = [], {}
@@ -191,7 +194,7 @@ def check(answer, prompt):
         line = _sentence_at(answer, pos)
         cited = _cited(line, pgs)
         where = [p for p in pgs if test(p)]
-        if cited and not any(p in where for p in cited):
+        if cited is not None and not any(p in where for p in cited):
             if where:
                 probs.append(f"{kind} '{item}' is not on the page it cites; it is on: {where[0].label[:70]}")
             else:
@@ -221,12 +224,16 @@ def check(answer, prompt):
     return list(dict.fromkeys(probs)), found
 
 
-def report(answer, prompt):
-    """One block for the answer box: '' when nothing fact-shaped was stated, else the count and each problem."""
-    probs, found = check(answer, prompt)
+def format_report(probs, found):
+    """Format a [source check] banner from precomputed check() output."""
     if not probs and not found:
         return ""
     if not probs:
         return f"[source check] {len(found)} spec/part/price item(s), all on the pages given."
     return ("[source check] not found in the pages given (check the manual before using these):\n"
             + "\n".join("  • " + p for p in probs))
+
+
+def report(answer, prompt):
+    """One block for the answer box: '' when nothing fact-shaped was stated, else the count and each problem."""
+    return format_report(*check(answer, prompt))

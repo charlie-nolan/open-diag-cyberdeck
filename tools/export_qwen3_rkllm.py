@@ -38,13 +38,36 @@ QUESTIONS = [
 ]
 
 
-def chat(user):
-    return (f"<|im_start|>system\nYou are a Subaru diagnostic assistant.<|im_end|>\n"
-            f"<|im_start|>user\n{user}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
+def chat(user, hf_id="", tok=None):
+    if tok is not None:
+        return tok.apply_chat_template(
+            [{"role": "system", "content": "You are an automotive diagnostic assistant."},
+             {"role": "user", "content": user}],
+            tokenize=False, add_generation_prompt=True, enable_thinking=False,
+        )
+    low = (hf_id or "").lower()
+    is_4b_nont = ("instruct" in low and "2507" in low) or ("qwen3-4b-diag" in low)
+    tail = "" if is_4b_nont else "<think>\n\n</think>\n\n"
+    return (f"<|im_start|>system\nYou are an automotive diagnostic assistant.<|im_end|>\n"
+            f"<|im_start|>user\n{user}<|im_end|>\n<|im_start|>assistant\n{tail}")
 
 
-def build_calibration(path, knowledge_db, n=48):
-    """Quantization calibration set from real FSM text, so W8A8 scales fit this domain."""
+def _ckpt_complete(local):
+    if not os.path.isfile(os.path.join(local, "config.json")):
+        return False
+    idx_p = os.path.join(local, "model.safetensors.index.json")
+    if os.path.isfile(idx_p):
+        shards = set(json.load(open(idx_p, encoding="utf-8")).get("weight_map", {}).values())
+        return bool(shards) and all(
+            os.path.isfile(os.path.join(local, s)) and os.path.getsize(os.path.join(local, s)) > 100_000_000
+            for s in shards
+        )
+    single = os.path.join(local, "model.safetensors")
+    return os.path.isfile(single) and os.path.getsize(single) > 100_000_000
+
+
+def build_calibration(path, knowledge_db, n=48, hf_id="", tok=None):
+    """Quantization calibration set from real FSM text, so RKLLM scales fit this domain."""
     samples = []
     if os.path.isfile(knowledge_db):
         con = sqlite3.connect(f"file:{knowledge_db}?mode=ro", uri=True)
@@ -54,42 +77,73 @@ def build_calibration(path, knowledge_db, n=48):
         for (content,) in rows:
             text = content[:1200]
             cut = len(text) // 2
-            samples.append({"input": chat(f"{random.choice(QUESTIONS)}\n\n{text[:cut]}"),
+            samples.append({"input": chat(f"{random.choice(QUESTIONS)}\n\n{text[:cut]}", hf_id=hf_id, tok=tok),
                             "target": text[cut:]})
     if not samples:
         print(f"  (no {knowledge_db}; using a tiny generic calibration set)")
         for q in ("How do I read a trouble code with a scan tool?", "How do I check fuel trims?",
                   "What does a coolant temperature sensor do?"):
-            samples.append({"input": chat(q), "target": "Start with the cheapest checks first."})
+            samples.append({"input": chat(q, hf_id=hf_id, tok=tok), "target": "Start with the cheapest checks first."})
     with open(path, "w") as f:
         json.dump(samples, f, ensure_ascii=False, indent=1)
     print(f"  calibration set: {len(samples)} samples -> {path}")
 
 
+def _prepare_model_calib(raw_json, model_dir, out_json, hf_id):
+    try:
+        from transformers import AutoTokenizer
+        tok = AutoTokenizer.from_pretrained(model_dir)
+    except Exception:
+        tok = None
+    data = json.load(open(raw_json, encoding="utf-8"))
+    if not data or not isinstance(data, list):
+        return raw_json
+    if "messages" in data[0]:
+        rendered = []
+        for row in data[:64]:
+            ms = row.get("messages") or []
+            if len(ms) >= 2 and tok is not None:
+                inp = tok.apply_chat_template(ms[:2], tokenize=False, add_generation_prompt=True, enable_thinking=False)
+            elif len(ms) >= 2:
+                inp = chat(ms[1].get("content", ""), hf_id=hf_id)
+            else:
+                inp = row.get("input", "")
+            rendered.append({"input": inp, "target": (row.get("target") or "")[:600]})
+        with open(out_json, "w", encoding="utf-8") as cf:
+            json.dump(rendered, cf, ensure_ascii=False, indent=1)
+        return out_json
+    return raw_json
+
+
 def export(hf_id, name, args, dataset):
     from rkllm.api import RKLLM
 
+    plat = args.platform.upper()
+    if plat == "RK3588" and args.quant.lower().startswith("w4a16"):
+        print("  ERROR: RK3588 supports only w8a8 / w8a8_g128 / w8a8_g256 / w8a8_g512 (w4a16* is RK3576 only).")
+        return 1
     qtag = args.quant.upper()
     out = os.path.join(args.out, f"{name}_{qtag}_{args.platform}.rkllm")
     if os.path.isfile(out) and not args.force:
         print(f"  exists, skipping (use --force to rebuild): {out}")
         return 0
     local = hf_id if os.path.isdir(hf_id) else os.path.join(args.hf_dir, name)
-    if not os.path.isfile(os.path.join(local, "config.json")):
+    if not _ckpt_complete(local):
         from huggingface_hub import snapshot_download
         print(f"  downloading {hf_id} -> {local}")
         snapshot_download(repo_id=hf_id, local_dir=local)
 
-    algo = args.algo or ("grq" if args.quant.lower().startswith("w4") else "normal")
+    cal_for_model = _prepare_model_calib(dataset, local, os.path.join(args.out, f".calib_{name}.json"), hf_id)
+    algo = args.algo or ("grq" if (plat != "RK3588" and args.quant.lower().startswith("w4")) else "normal")
     llm = RKLLM()
     ret = llm.load_huggingface(model=local, model_lora=None, device=args.device, dtype=args.dtype,
                                custom_config=None, load_weight=True)
     if ret != 0:
         print(f"  load failed ({ret})")
         return ret
-    ret = llm.build(do_quantization=True, optimization_level=1, quantized_dtype=args.quant,
+    ret = llm.build(do_quantization=True, optimization_level=1, quantized_dtype=args.quant.lower(),
                     quantized_algorithm=algo, target_platform=args.platform, num_npu_core=3,
-                    extra_qparams=None, dataset=dataset, hybrid_rate=0, max_context=args.max_context)
+                    extra_qparams=None, dataset=cal_for_model, hybrid_rate=0, max_context=args.max_context)
     if ret != 0:
         print(f"  build failed ({ret})")
         return ret
@@ -107,8 +161,8 @@ def main():
     ap.add_argument("--hf-dir", default=f"{ROOT}/models/hf")
     ap.add_argument("--knowledge-db", default=f"{ROOT}/test_subaru_knowledge.db")
     ap.add_argument("--calib-json", help="optional custom JSON calibration dataset (skips knowledge-db sampling)")
-    ap.add_argument("--quant", default="W8A8", help="RKLLM quantized_dtype (e.g. W8A8, w4a16_g128)")
-    ap.add_argument("--algo", default="", help="RKLLM quantized_algorithm (default: grq for w4*, else normal)")
+    ap.add_argument("--quant", default="W8A8_G128", help="RKLLM quantized_dtype (RK3588: W8A8, w8a8_g128; RK3576: w4a16_g128)")
+    ap.add_argument("--algo", default="", help="RKLLM quantized_algorithm (default: grq for w4* on RK3576, else normal)")
     ap.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
     ap.add_argument("--dtype", default="float32", choices=["float32", "float16", "bfloat16"])
     ap.add_argument("--platform", default="RK3588")
