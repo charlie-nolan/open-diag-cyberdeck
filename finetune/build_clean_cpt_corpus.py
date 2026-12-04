@@ -159,7 +159,7 @@ def main():
                 for code, model, y1, y2, body in c.execute(
                     f"SELECT code, model, year_min, year_max, {body_col} FROM dtc_card WHERE {body_col} IS NOT NULL"
                 ):
-                    if is_holdout(f"{make} {model or ''}", year_range=(y1, y2)):
+                    if is_holdout(f"{make} {model or ''}", year_range=(y1, y2)) or is_holdout(f"{make} {model or ''} {body or ''}"):
                         continue
                     if len(body or "") < 120:
                         continue
@@ -204,40 +204,69 @@ def main():
             kcols = {r[1] for r in c.execute("PRAGMA table_info(knowledge)")}
             tcol = "title" if "title" in kcols else "ref"
             bcol = "body" if "body" in kcols else ("text" if "text" in kcols else None)
+            mcol = "model" if "model" in kcols else "''"
+            y1col = "year_min" if "year_min" in kcols else "0"
+            y2col = "year_max" if "year_max" in kcols else "9999"
             if bcol:
-                for kind, title, body in c.execute(
-                    f"SELECT kind, {tcol}, {bcol} FROM knowledge "
+                got_k = 0
+                for kind, kmodel, ky1, ky2, title, body in c.execute(
+                    f"SELECT kind, {mcol}, {y1col}, {y2col}, {tcol}, {bcol} FROM knowledge "
                     f"WHERE kind IN ('tsb','nhtsa_investigation','recall') AND length({bcol}) BETWEEN 140 AND 2400 "
-                    f"LIMIT 350"
+                    f"LIMIT 450"
                 ):
-                    txt = f"{title or ''}\n{body or ''}".strip()
+                    if got_k >= 350:
+                        break
+                    if is_holdout(f"{make} {kmodel or ''}", year_range=(ky1, ky2)):
+                        continue
+                    txt = f"{kmodel or ''} {ky1 or ''}-{ky2 or ''}\n{title or ''}\n{body or ''}".strip()
                     if is_holdout(f"{make} {txt}"):
                         continue
                     docs.append({
                         "source": f"nhtsa_{kind}",
-                        "text": f"[Factory {kind.upper()} | {make.replace('_',' ').title()}]\n{txt[:1800]}",
+                        "text": f"[Factory {kind.upper()} | {make.replace('_',' ').title()}]\n{(title or '').strip()}\n{(body or '').strip()}"[:1850],
                     })
                     n_nhtsa += 1
+                    got_k += 1
 
         if "section" in tbls:
             scols = {r[1] for r in c.execute("PRAGMA table_info(section)")}
             tcol = "title" if "title" in scols else ("path" if "path" in scols else None)
             bcol = "body" if "body" in scols else ("text" if "text" in scols else ("content" if "content" in scols else None))
             if tcol and bcol:
+                sv_excl = ""
+                sv_params = []
+                non_year_terms = [t for t in HOLDOUT_TERMS if not t.isdigit()]
+                years = [int(t) for t in HOLDOUT_TERMS if t.isdigit()]
+                model_terms = [t for t in non_year_terms if t != make.lower()]
+                if HOLDOUT_TERMS and "section_vehicle" in tbls and "vehicle" in tbls and model_terms and (make.lower() in non_year_terms or len(non_year_terms) == len(model_terms)):
+                    conds = ["lower(v.model) LIKE ?" for _ in model_terms]
+                    sv_params.extend(f"%{m}%" for m in model_terms)
+                    if years:
+                        conds.append("v.year IN (" + ",".join("?" * len(years)) + ")")
+                        sv_params.extend(years)
+                    sv_excl = (
+                        " AND NOT EXISTS (SELECT 1 FROM section_vehicle sv JOIN vehicle v ON v.id=sv.vehicle_id "
+                        "WHERE sv.section_id=section.id AND " + " AND ".join(conds) + ")"
+                    )
+                got_s = 0
                 for title, body in c.execute(
                     f"SELECT {tcol}, {bcol} FROM section "
                     f"WHERE (lower({tcol}) LIKE '%description and operation%' OR lower({tcol}) LIKE '%theory of operation%' "
                     f"OR lower({tcol}) LIKE '%symptom%' OR lower({tcol}) LIKE '%diagnostic%strategy%') "
-                    f"AND length({bcol}) BETWEEN 300 AND 3500 "
-                    f"LIMIT 350"
+                    f"AND length({bcol}) BETWEEN 300 AND 3500{sv_excl} "
+                    f"LIMIT 450",
+                    sv_params,
                 ):
-                    if is_holdout(f"{make} {title}"):
+                    if got_s >= 350:
+                        break
+                    if is_holdout(f"{make} {title} {body}"):
                         continue
                     docs.append({
                         "source": "charm_theory",
                         "text": f"[OEM Service Manual | {make.replace('_',' ').title()} | {title}]\n{(body or '').strip()[:2800]}",
                     })
                     n_charm += 1
+                    got_s += 1
 
         c.close()
 

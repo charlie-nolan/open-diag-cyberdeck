@@ -14,14 +14,19 @@ IDLE_MAP_MAX_KPA = 40
 CHARGING_V = (13.3, 14.9)
 BATTERY_CHARGED_V = 12.4
 
-NAMES = {"rpm": "rpm", "idle": "rpm", "ect": "ect", "coolant": "ect", "iat": "iat", "stft1": "stft", "stft": "stft",
-         "ltft1": "ltft", "ltft": "ltft", "map": "map", "timing": "timing", "knock corr": "knock",
-         "tps": "tps", "o2 front": "o2", "o2 b1s1": "o2", "o2 b1s2": "o2r", "o2 b1s1 lambda": "lam",
-         "volts": "volts", "battery": "volts", "load": "load", "maf": "maf", "speed": "speed", "stft2": "stft2",
-         "ltft2": "ltft2"}
+NAMES = {"rpm": "rpm", "idle": "rpm", "ect": "ect", "coolant": "ect", "coolant_temp": "ect",
+         "iat": "iat", "intake_temp": "iat", "stft1": "stft", "stft": "stft", "short_fuel_trim_1": "stft",
+         "ltft1": "ltft", "ltft": "ltft", "long_fuel_trim_1": "ltft",
+         "stft2": "stft2", "short_fuel_trim_2": "stft2", "ltft2": "ltft2", "long_fuel_trim_2": "ltft2",
+         "map": "map", "intake_pressure": "map", "timing": "timing", "knock corr": "knock",
+         "tps": "tps", "o2 front": "o2", "o2 b1s1": "o2", "o2_b1s1": "o2",
+         "o2 b1s2": "o2r", "o2_b1s2": "o2r", "o2 b2s1": "o2b2", "o2_b2s1": "o2b2",
+         "o2 b2s2": "o2b2r", "o2_b2s2": "o2b2r", "o2 b1s1 lambda": "lam",
+         "volts": "volts", "battery": "volts", "control_module_voltage": "volts",
+         "load": "load", "maf": "maf", "speed": "speed"}
 UNITS = {"rpm": "rpm", "ect": "°C", "iat": "°C", "stft": "%", "ltft": "%", "stft2": "%", "ltft2": "%",
-         "map": "kPa", "timing": "°", "knock": "°", "tps": "%", "o2": "V", "o2r": "V", "lam": None,
-         "volts": "V", "load": "%", "maf": "g/s", "speed": "km/h"}
+         "map": "kPa", "timing": "°", "knock": "°", "tps": "%", "o2": "V", "o2r": "V",
+         "o2b2": "V", "o2b2r": "V", "lam": None, "volts": "V", "load": "%", "maf": "g/s", "speed": "km/h"}
 NUM = re.compile(r"\s*[:=]?\s*([+-]?\d+(?:\.\d+)?)\s*(°\s*[cf]\b|deg\s*[cf]\b|[a-zµ%°_]+(?:/[a-z]+)?)?")
 
 
@@ -111,6 +116,8 @@ def explain(text):
             out.append(_trim(name, v[key]))
     if "stft" in v and "ltft" in v:
         out.append(_trim("Total fuel trim", v["stft"] + v["ltft"]))
+    if "stft2" in v and "ltft2" in v:
+        out.append(_trim("Total fuel trim bank 2", v["stft2"] + v["ltft2"]))
     if "stft" in v and v["stft"] == 0 and cold:
         out.append("Short-term trim exactly 0 while cold usually means open loop (O2 sensor not used yet)")
     if "map" in v and v.get("tps", 0) < 3:
@@ -136,6 +143,12 @@ def explain(text):
                    "rich (below 1.00)" if lam < 1 else "lean (above 1.00)"))
     if "o2r" in v:
         out.append(f"Rear O2 {v['o2r']:.2f} V: downstream sensor, read it with the front sensor and catalyst condition")
+    if "o2b2" in v:
+        out.append(f"Bank 2 front O2 {v['o2b2']:.2f} V: " + ("Sensor may not be active yet on a cold engine" if cold else
+                   ("stuck near 0 V (dead sensor, wiring, or very lean)" if v["o2b2"] < 0.05
+                    else "in the switching range" if v["o2b2"] <= 0.95 else "high (rich)")))
+    if "o2b2r" in v:
+        out.append(f"Bank 2 rear O2 {v['o2b2r']:.2f} V: downstream bank 2 sensor")
     if "volts" in v:
         b = v["volts"]
         running = v.get("rpm", 0) > 300
@@ -148,10 +161,12 @@ def explain(text):
 
 
 ROW = [("speed", "Speed"), ("rpm", "RPM"), ("load", "Load"), ("tps", "TPS"), ("map", "MAP"), ("maf", "MAF"),
-       ("ect", "ECT"), ("iat", "IAT"), ("stft", "STFT"), ("ltft", "LTFT"), ("timing", "Timing"),
-       ("knock", "Knock"), ("o2", "O2"), ("lam", "Lambda"), ("o2r", "O2 rear"), ("volts", "Volts")]
-UNIT = {"speed": " km/h", "ect": " C", "iat": " C", "stft": "%", "ltft": "%", "load": "%", "tps": "%",
-        "map": " kPa", "maf": " g/s", "timing": " deg", "knock": " deg", "o2": " V", "o2r": " V", "volts": " V"}
+       ("ect", "ECT"), ("iat", "IAT"), ("stft", "STFT"), ("ltft", "LTFT"), ("stft2", "STFT2"), ("ltft2", "LTFT2"),
+       ("timing", "Timing"), ("knock", "Knock"), ("o2", "O2"), ("lam", "Lambda"), ("o2r", "O2 rear"),
+       ("o2b2", "O2 B2"), ("o2b2r", "O2 B2 rear"), ("volts", "Volts")]
+UNIT = {"speed": " km/h", "ect": " C", "iat": " C", "stft": "%", "ltft": "%", "stft2": "%", "ltft2": "%",
+        "load": "%", "tps": "%", "map": " kPa", "maf": " g/s", "timing": " deg", "knock": " deg",
+        "o2": " V", "o2r": " V", "o2b2": " V", "o2b2r": " V", "volts": " V"}
 CONDITIONS = ("idle", "light / cruise", "high load")
 
 
@@ -171,7 +186,7 @@ def condition(v):
 
 
 def _fmt(key, x):
-    return f"{x:+.1f}" if key in ("stft", "ltft", "knock") else f"{x:.2f}" if key in ("o2", "o2r", "lam") else f"{x:.0f}" \
+    return f"{x:+.1f}" if key in ("stft", "ltft", "stft2", "ltft2", "knock") else f"{x:.2f}" if key in ("o2", "o2r", "o2b2", "o2b2r", "lam") else f"{x:.0f}" \
         if abs(x) >= 10 or key in ("speed", "rpm", "ect", "iat", "map") else f"{x:.1f}"
 
 
@@ -214,6 +229,11 @@ def drive_summary(samples, max_rows=10, max_chars=1500):
             avg = sum(tot) / len(tot)
             line += f"; average total trim {avg:+.1f}% (" + ("normal" if abs(avg) <= TRIM_NORMAL_PCT else
                     "adding fuel: ECU sees lean" if avg > 0 else "pulling fuel: ECU sees rich") + ")"
+        tot2 = [v["stft2"] + v["ltft2"] for v in vs if "stft2" in v and "ltft2" in v]
+        if tot2:
+            avg2 = sum(tot2) / len(tot2)
+            line += f"; average bank 2 total trim {avg2:+.1f}% (" + ("normal" if abs(avg2) <= TRIM_NORMAL_PCT else
+                    "adding fuel: ECU sees lean" if avg2 > 0 else "pulling fuel: ECU sees rich") + ")"
         out.append(line)
     first, last_codes = {}, set()
     for i, (t, codes, _, _) in enumerate(tagged):
@@ -240,6 +260,11 @@ def drive_summary(samples, max_rows=10, max_chars=1500):
         dt = t - rows[0][0]
         vals = " ".join(f"{label} {_fmt(key, v[key])}" for key, label in ROW if key in v)
         lines.append(f"{int(dt // 60):02d}:{int(dt % 60):02d} | {k or 'unclear'} | {vals}")
-    while len(lines) > 2 and len(head) + sum(len(x) + 1 for x in lines) > max_chars:
+    while len(lines) > 1 and len(head) + sum(len(x) + 1 for x in lines) > max_chars:
         lines.pop(len(lines) // 2)
-    return head + "\n" + "\n".join(lines)
+    res = (head + "\n" + "\n".join(lines)) if lines else head
+    if len(res) > max_chars:
+        cut = res[:max(0, max_chars)]
+        nl = cut.rfind("\n")
+        res = cut[:nl] if nl > max_chars // 2 else cut
+    return res
