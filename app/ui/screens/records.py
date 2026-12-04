@@ -49,6 +49,7 @@ class RecordsScreen:
         model = v["model"] or None
         year = int(v["year"]) if v["year"].isdigit() else None
         if (model, year) != (CFG.get("kb_model"), CFG.get("kb_year")):
+            self._lookup_gen = getattr(self, "_lookup_gen", 0) + 1
             CFG["kb_model"], CFG["kb_year"] = model, year
             if hasattr(self, "cmb_p_year"):
                 self._sync_parts_car()
@@ -178,7 +179,16 @@ class RecordsScreen:
             self._say(self.txt_intake, f"[history] {len(rows)} earlier visit(s) for this car (PAST VISITS opens one):\n"
                       + "\n".join("    " + l for l in lines[:5]), T.PURPLE_TEXT)
 
+    def _guard_active_drive(self):
+        if self.drive_worker is not None and self.drive_worker.isRunning():
+            self.drive_worker.stop_flag.set()
+            self._say(self.txt_intake, "[!] Test drive is stopping; wait a moment, then tap again.", T.AMBER)
+            return True
+        return False
+
     def act_past_visits(self):
+        if self._guard_active_drive():
+            return
         rows = getattr(self, "past_visits", [])
         if not rows:
             return
@@ -188,6 +198,8 @@ class RecordsScreen:
         if not ok:
             return
         vid, started, _, case = rows[labels.index(pick)]
+        self._lookup_gen = getattr(self, "_lookup_gen", 0) + 1
+        self._case_gen = getattr(self, "_case_gen", 0) + 1
         self._clear_case()
         for k in self.CASE_KEYS:
             self.session.set(k, case.get(k, ""))
@@ -380,7 +392,11 @@ class RecordsScreen:
         if w is not None and w.isRunning():
             return
         self._say(self.txt_intake, "[*] Looking up what the manual has for it...", T.MUTED)
-        self.case_worker = CaseContextWorker(self.retriever, case, CFG.get("intake_show_chars", 16000))
+        active_dtcs, q_text = self.session.retrieval_query()
+        if not q_text:
+            q_text = (self.session.get("intake_summary") or self.session.get("intake_note") or case[:400])
+        self.case_worker = CaseContextWorker(self.retriever, q_text, CFG.get("intake_show_chars", 16000),
+                                             dtcs=active_dtcs)
         self.case_worker.result.connect(lambda ctx: self._say(self.txt_intake, ctx or "(nothing matched)"))
         self.case_worker.start()
 
@@ -400,6 +416,8 @@ class RecordsScreen:
         self.session.set("visit_id", "")
 
     def act_load_last(self):
+        if self._guard_active_drive():
+            return
         try:
             old = json.loads(self.session.get("prev_case") or "{}")
         except ValueError:
@@ -407,6 +425,8 @@ class RecordsScreen:
         if not old:
             self._say(self.txt_intake, "[!] No earlier case saved.", T.AMBER)
             return
+        self._lookup_gen = getattr(self, "_lookup_gen", 0) + 1
+        self._case_gen = getattr(self, "_case_gen", 0) + 1
         self._clear_case()
         for k in self.CASE_KEYS:
             self.session.set(k, old.get(k, ""))
@@ -418,6 +438,10 @@ class RecordsScreen:
         self.last_case = self._store_case()
 
     def act_new_case(self):
+        if self._guard_active_drive():
+            return
+        self._lookup_gen = getattr(self, "_lookup_gen", 0) + 1
+        self._case_gen = getattr(self, "_case_gen", 0) + 1
         self._clear_case()
         self._load_case()
         self.last_debate = ""

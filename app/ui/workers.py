@@ -38,19 +38,25 @@ class GenWorker(QThread):
         super().__init__()
         self.mgr, self.role, self.prompt = mgr, role, prompt
         self.keep_history, self.max_new_tokens, self.temperature = keep_history, max_new_tokens, temperature
+        self._aborted = False
 
     def run(self):
+        model = None
         try:
-            if self.role not in self.mgr.models:
+            if self.mgr.get_loaded(self.role) is None:
                 self.status.emit(f"loading {self.mgr.label(self.role)}...")
             model = self.mgr.get(self.role)
             self.status.emit(f"{self.mgr.label(self.role)} generating...")
             text = model.generate(self.prompt, self.token.emit, keep_history=self.keep_history,
                                   max_new_tokens=self.max_new_tokens, temperature=self.temperature)
         except Exception as e:
-            text = f"\n[LLM error: {e}]"
-            self.token.emit(text)
-            self.mgr.pc_failed(self.role)
+            if getattr(self, "_aborted", False) or getattr(model, "_aborted", False):
+                text = "\n[stopped]"
+                self.token.emit(text)
+            else:
+                text = f"\n[LLM error: {e}]"
+                self.token.emit(text)
+                self.mgr.pc_failed(self.role)
         self.done.emit(text)
 
 

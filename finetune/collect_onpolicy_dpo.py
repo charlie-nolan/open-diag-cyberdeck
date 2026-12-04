@@ -9,12 +9,27 @@ import argparse
 import json
 import os
 import random
+import re
 import sys
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+from transformers import AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer, BitsAndBytesConfig
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_diag_dataset import validate_chat, validate_verdict
+
+
+def _extract_case_field(text, label):
+    m = re.search(rf"(?im)^{re.escape(label)}\s*:\s*(.*)$", text or "")
+    v = (m.group(1) or "").strip() if m else ""
+    return "" if v.lower() in ("(none)", "none") else v
+
+
+def _load_model(model_path, **kwargs):
+    cfg_p = os.path.join(model_path, "config.json")
+    archs = " ".join((json.load(open(cfg_p, encoding="utf-8")).get("architectures") or [])) if os.path.isfile(cfg_p) else ""
+    if "qwen3_5" in archs.lower() or "conditionalgeneration" in archs.lower() or "qwen3.5" in model_path.lower():
+        return AutoModelForImageTextToText.from_pretrained(model_path, **kwargs)
+    return AutoModelForCausalLM.from_pretrained(model_path, **kwargs)
 
 
 def main():
@@ -33,11 +48,14 @@ def main():
     sample = rows[:a.max_samples]
 
     tok = AutoTokenizer.from_pretrained(a.base)
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    eos_ids = list(dict.fromkeys([i for i in (tok.eos_token_id, tok.pad_token_id) if isinstance(i, int)]))
     bnb = BitsAndBytesConfig(
         load_in_4bit=True, bnb_4bit_quant_type="nf4",
         bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_use_double_quant=True,
     )
-    model = AutoModelForCausalLM.from_pretrained(a.base, quantization_config=bnb, dtype=torch.bfloat16, device_map={"": 0})
+    model = _load_model(a.base, quantization_config=bnb, dtype=torch.bfloat16, device_map={"": 0})
     model.eval()
 
     added = 0
@@ -53,14 +71,19 @@ def main():
             text_in = tok.apply_chat_template(prompt_msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
             inp = tok(text_in, return_tensors="pt", truncation=True, max_length=3400).to(model.device)
             with torch.no_grad():
-                out = model.generate(**inp, max_new_tokens=max_new, do_sample=False, pad_token_id=tok.eos_token_id)
+                out = model.generate(**inp, max_new_tokens=max_new, do_sample=False,
+                                     eos_token_id=eos_ids, pad_token_id=tok.eos_token_id)
             gen = tok.decode(out[0][inp["input_ids"].shape[1]:], skip_special_tokens=True).strip()
 
             if a.mode == "fast":
                 ok, why = validate_chat(gen, user_prompt)
             else:
+                case_dict = {
+                    "ruled_out": _extract_case_field(user_prompt, "Verified good / ruled out"),
+                    "history": _extract_case_field(user_prompt, "History"),
+                }
                 ok, why = validate_verdict(
-                    gen, user_prompt, {"ruled_out": "", "history": ""},
+                    gen, user_prompt, case_dict,
                     expect_stop=(task == "needs_more_data"),
                     expect_opinion=(task == "verdict_pass2"),
                 )

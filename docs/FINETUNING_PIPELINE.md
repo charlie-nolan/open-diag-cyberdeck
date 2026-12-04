@@ -2,7 +2,7 @@
 
 This document explains the architectural reasoning behind two coupled upgrades to the Open Diagnostic Cyberdeck:
 1. **Unifying and rebalancing all runtime prompts (`app/ui/prompts.py`)** before fine-tuning so every screen, verifier, and model role reinforces the others.
-2. **A multi-stage domain post-training and edge-quantization pipeline** (`CPT -> Multi-Mode SFT -> Live On-Policy Critique & DPO -> RKLLM W4A16_G128`) tailored specifically to running offline on an Orange Pi 5 (RK3588 NPU).
+2. **A multi-stage domain post-training and edge-quantization pipeline** (`CPT -> Multi-Mode SFT -> Live On-Policy Critique & DPO -> RKLLM W8A8_G128 / W8A8`) tailored specifically to running offline on an Orange Pi 5 (RK3588 NPU; with optional `RK3576` `W4A16_G128` support).
 
 ---
 
@@ -29,12 +29,14 @@ The original GUI prompts evolved piecemeal before the 27-make diagnostic databas
 
 ---
 
-## 2. Two-Model Offline Orange Pi 5 Split (`W4A16_G128` + `grq`)
+## 2. Offline Orange Pi 5 Split (`RK3588` `W8A8_G128` / `W8A8` vs `RK3576` `W4A16_G128`)
 
-The earlier 3-model W8A8 layout (`1.7B` fast + `4B` deep + `4B-Thinking` review) existed because 8-bit 4B models were too slow for interactive chat and un-tuned models needed a separate thinking pass. Using `rkllm-toolkit v1.3.1` 4-bit Group-wise Refined Quantization (`tools/export_qwen3_rkllm.py --quant w4a16_g128 --algo grq`), the offline deck simplifies to **2 resident models (~7.9 GB total RAM on a 16 GB Orange Pi 5)**:
+Hardware verification against Rockchip `rkllm-toolkit==1.3.1` confirms that **RK3588 NPU supports 8-bit group-wise / channel-wise weights (`w8a8`, `w8a8_g128`, `w8a8_g256`, `w8a8_g512` with `normal` calibration)**, whereas `w4a16_g128` (`grq`) is supported on **RK3576 / RK3562 / RV1126B only**:
 
-- **`fast` (`Qwen3-4B-Diag_W4A16_G128`, ~2.5 GB):** ~2x faster than `4B W8A8`; handles Intake Summary, Brainstorm Chat, `/q`, and `/common` with strong mechanical intuition.
-- **`deep` (`Qwen3.5-9B-Diag_W4A16_G128`, ~5.4 GB):** Dedicated heavyweight for 1-Shot Final Diagnosis, `/debate`, `/wildcard`, and Repair SOPs.
+- **RK3588 4B Deck Pair (~4.6–4.8 GB per model on 16 GB Orange Pi 5):**
+  - **`fast` / `deep` (`Qwen3-4B-Diag_W8A8_G128_RK3588.rkllm` or `W8A8`, ~4.6–4.8 GB):** ~6.2–6.8 tok/s decode; handles Intake Summary, Brainstorm Chat, `/q`, `/common`, 1-Shot Final Diagnosis, and Repair SOPs.
+  - **`deep` alternative (`Qwen3.5-9B-Diag_W8A8_G128_RK3588.rkllm`, ~9.6 GB):** Heavyweight 1-Shot Final Diagnosis / `/debate` / `/wildcard` (~2.8 tok/s decode, swapped against `fast` on 16 GB RAM).
+- **RK3576 (`W4A16_G128` + `grq`):** Runs `4B (~2.5 GB)` + `9B (~5.4 GB)` resident simultaneously (~7.9 GB total).
 
 ---
 
@@ -47,7 +49,7 @@ flowchart LR
     S0["Stage 0: Curated Automotive CPT\n(~15.3M clean tokens + 10% replay)\nfinetune/build_clean_cpt_corpus.py"]
     S1["Stage 1: Multi-Mode SFT\n(Verdict, Chat, Debate, Wildcard,\nSOP, verdict_steps, Field /q)\nfinetune/build_multimode_dataset.py"]
     S2["Stage 2: Live On-Policy Critique\n& Fresh DPO\n(faithfulness + wildcard_check)"]
-    S3["Stage 3: Checkpoint Soup (70/30)\n+ 512-Case RKLLM grq Export\ntools/export_qwen3_rkllm.py"]
+    S3["Stage 3: Checkpoint Soup (70/30)\n+ 512-Case RKLLM Export\ntools/export_qwen3_rkllm.py"]
     S0 --> S1 --> S2 --> S3
 ```
 
@@ -69,8 +71,8 @@ flowchart LR
 ### Stage 2 — Live On-Policy Student Critique & Fresh DPO (`colab/cyberdeck_colab_multistage_finetune.ipynb`)
 - **Why live on-policy critique after Stage 1:** Static preference pairs collected from an un-tuned stock model quickly go stale once CPT and SFT reshape the model's behavior. Stage 2 runs the newly merged Stage 1 model itself across tough Verdict, Debate, Wildcard, No-Code, and SOP probes, flags every remaining hallucination or formatting slip programmatically with `faithfulness.check()` and `wildcard_check.check()`, pairs those live failures (`rejected`) against verified teacher gold answers (`chosen`), and runs fresh DPO (`beta=0.1`) targeting *that exact model's* residual weaknesses.
 
-### Stage 3 — Edge-NPU Checkpoint Blending & RKLLM `grq` Calibration (`tools/export_qwen3_rkllm.py`)
-- **Why optimize explicitly for RKLLM deployment:** Post-training quantization to 4-bit on an edge NPU can erode 3-8% of BF16 accuracy if calibrated on generic text. Stage 3 saves `Stage1_SFT`, `Stage2_DPO`, and a `70/30` DPO/SFT checkpoint blend (balancing strict grounding against creative `/wildcard` synthesis), then exports the blind-eval winner to `W4A16_G128` (`grq`) using a **512-case multi-mode Cyberdeck calibration set** (`--calib-json`) spanning all runtime modes.
+### Stage 3 — Edge-NPU Checkpoint Blending & Per-Model RKLLM Calibration (`tools/export_qwen3_rkllm.py`)
+- **Why optimize explicitly for RKLLM deployment:** Quantizing to edge NPU precision can erode BF16 accuracy if calibrated on mismatched chat templates or generic text. Stage 3 saves `Stage1_SFT`, `Stage2_DPO`, and a shard-by-shard FP32-accumulated `70/30` **Model Soup** blend, then exports to `W8A8_G128` / `W8A8` (`RK3588`) or `W4A16_G128` (`RK3576`) using a **512-case stratified multi-mode Cyberdeck calibration set** rendered through each model's own ChatML template (`--calib-json`).
 
 ---
 

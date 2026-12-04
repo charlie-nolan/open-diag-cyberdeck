@@ -54,7 +54,16 @@ class VoiceScreen:
         if self.voice is not None:
             self.voice.send("pause")
             ms = int(1500 + len(text) * 1000 / (CFG.get("tts_rate", 145) * 5.5 / 60))
-            QTimer.singleShot(ms, lambda: self.voice is not None and self.voice.send("resume"))
+            self._speak_gen = getattr(self, "_speak_gen", 0) + 1
+            gen = self._speak_gen
+            QTimer.singleShot(
+                ms,
+                lambda g=gen: (
+                    self.voice is not None
+                    and g == getattr(self, "_speak_gen", 0)
+                    and self.voice.send("resume")
+                ),
+            )
         return voice.speak(CFG, text)
 
     def act_speaker_test(self):
@@ -229,7 +238,7 @@ class VoiceScreen:
             return
         prompt = prompts.intake_summary_prompt(self.txt_note.toPlainText())
         self._say(self.txt_intake, "", who="Summary")
-        self._run("fast", prompt, self.txt_intake, self._note_summary_done, keep_history=False, temperature=0.1)
+        self._run("fast", prompt, self.txt_intake, self._note_summary_done, keep_history=False, temperature=0.1, check=False)
 
     def _note_summary_done(self, text):
         self.session.set("intake_summary", "" if "[LLM error" in text else text.strip())
