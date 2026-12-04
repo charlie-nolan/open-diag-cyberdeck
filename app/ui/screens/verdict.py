@@ -84,6 +84,8 @@ class VerdictScreen:
         if type(self.mgr).__name__ != "ModelManager" or getattr(self.mgr, "backend", "") in ("claude", "openai", "cli"):
             return False
         on_pc = bool(getattr(self.mgr, "home", False)) and not getattr(self.mgr, "pc_why", None)
+        if on_pc and CFG.get("home_api") == "llamacpp" and CFG.get("home_llamacpp_think_deep", True):
+            return False
         if on_pc:
             active = CFG.get("home_deep", "")
         elif getattr(self.mgr, "backend", "") == "ollama":
