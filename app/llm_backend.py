@@ -370,12 +370,16 @@ class OllamaModel:
 class OpenAICompatModel:
     """Same interface over any OpenAI-compatible /v1/chat/completions server: LM Studio, llama.cpp's
     llama-server, Jan, vLLM, LocalAI, OpenRouter and other hosted APIs. Standard library only.
-    The key comes from an environment variable (never from config.json, which may get shared)."""
+    The key comes from an environment variable (never from config.json, which may get shared).
+    template_kwargs=True sends chat_template_kwargs.enable_thinking (llama-server reads it; hosted APIs may not);
+    options are extra sampling fields (top_p, top_k, ...) sent with every request."""
 
     def __init__(self, model_name, system_prompt="", url="http://127.0.0.1:1234/v1", key_env="OPENAI_API_KEY",
-                 temperature=0.3, max_new_tokens=1024, enable_thinking=False, **_):
+                 temperature=0.3, max_new_tokens=1024, enable_thinking=False, template_kwargs=False, options=None, **_):
         self.name, self.url = model_name, url.rstrip("/")
         self.key = os.environ.get(key_env, "") if key_env else ""
+        self.think = enable_thinking if template_kwargs else None
+        self.options = dict(options or {})
         self.system_prompt, self.temperature, self.max_new_tokens = system_prompt, temperature, max_new_tokens
         self.history = []
         self._resp = None
@@ -388,7 +392,9 @@ class OpenAICompatModel:
         msgs += self.history + [{"role": "user", "content": prompt}]
         payload = {"model": self.name, "messages": msgs, "stream": True,
                    "temperature": self.temperature if temperature is None else temperature,
-                   "max_tokens": max_new_tokens or self.max_new_tokens}
+                   "max_tokens": max_new_tokens or self.max_new_tokens, **self.options}
+        if self.think is not None:
+            payload["chat_template_kwargs"] = {"enable_thinking": bool(self.think)}
         headers = {"Content-Type": "application/json"}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
@@ -580,6 +586,16 @@ def ollama_models(url, timeout=3):
     try:
         with urllib.request.urlopen(f"{url.rstrip('/')}/api/tags", timeout=timeout) as r:
             return [m.get("name", "") for m in json.load(r).get("models", [])]
+    except (OSError, ValueError):
+        return None
+
+
+def openai_models(url, timeout=3):
+    """Model ids an OpenAI-compatible server (llama.cpp's llama-server) serves, or None when it can't be reached."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{url.rstrip('/')}/models", timeout=timeout) as r:
+            return [m.get("id", "") for m in json.load(r).get("data", [])]
     except (OSError, ValueError):
         return None
 
