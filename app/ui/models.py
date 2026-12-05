@@ -31,6 +31,8 @@ class ThinkingDeepModel(OpenAICompatModel):
         est = int((len(prompt) + len(self.system_prompt or "")) / 3.2) + 256
         n = max(512, min((max_new_tokens or self.max_new_tokens) + self.THINK_BUDGET, self.CTX - est))
         text = super().generate(prompt, on_token, keep_history=keep_history, max_new_tokens=n, temperature=t)
+        if "<think>" in text and not re.sub(r"(?s)^.*?</think>", "", text).strip() and "[LLM error" not in text:
+            return "[LLM error: the model used its whole answer budget thinking and wrote no answer. Run it again.]"
         return re.sub(r"(?s)^.*?</think>\s*", "", text) if "</think>" in text else text
 
 

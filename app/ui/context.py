@@ -220,7 +220,10 @@ def confirmed_fixes(r, text, k=3, chars=400):
 def cross_block(r, codes, text, cap, live=""):
     """[ACROSS ALL CARS] (app/cross_make.py) when config "cross_make" is on: owner-confirmed fixes for the same generic
     codes (or, with no codes, the same symptoms) on every make, grouped by mechanism. '' when off or on any error."""
-    if not CFG.get("cross_make") or cap < 300:
+    on = CFG.get("cross_make")
+    if on == "auto":
+        on = ctx_factor() > 1
+    if not on or cap < 300:
         return ""
     try:
         import cross_make
