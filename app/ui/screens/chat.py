@@ -10,7 +10,7 @@ from ui_fit import ReflowRow
 from ui.config import CFG
 from ui import prompts
 from ui.context import PAGE, focus_specs, fsm_hits, squeeze
-from ui.workers import ChartWorker
+from ui.workers import ChartWorker, WideWorker
 
 
 class ChatScreen:
@@ -36,6 +36,9 @@ class ChatScreen:
              "Good for a pre-purchase call", lambda: self._chat_cmd("/common")),
             ("CHARTS", "The manual's diagnostic chart pictures for the case's codes (or codes typed above), read "
              "step by step by the PC's vision model", lambda: self._chat_cmd("/chart")),
+            ("WIDE", "Across all cars: what owners of every make confirmed fixed the same code meaning (or the same "
+             "symptoms and readings). Runs once; chat, debate, wildcard and the verdict then reason wide, then narrow",
+             lambda: self._chat_cmd("/wide")),
             ("DEBATE", "Weighs the competing explanations for the case, or for the question typed above (or end your "
              "text with /debate): evidence for and against each, and the test that settles it",
              lambda: self._chat_cmd("/debate")),
@@ -120,6 +123,13 @@ class ChatScreen:
         if low.startswith("/part "):
             self._say(self.txt_chat, self.part_text(msg.split(" ", 1)[1].strip()), T.OK)
             return
+        if low == "/wide":
+            self.act_wide()
+            return
+        if low == "/wide clear":
+            self.session.set("wide_evidence", "")
+            self._say(self.txt_chat, "  [✓] wide evidence removed from the case", T.OK)
+            return
         if low == "/debate" or low.startswith("/debate "):
             self.act_debate(msg[len("/debate"):].strip())
             return
@@ -159,7 +169,7 @@ class ChatScreen:
                       lambda t: None, keep_history=False, check=False)
             return
         if low.startswith("/"):
-            self._say(self.txt_chat, "  commands: /maintenance (opens the MAINTENANCE screen), /chart [codes], /common, /torque <part>, /fsm <words>, /fluids <system>, /part <name or number>, /debate [q] (or end your text with /debate), /save, /wildcard [q], /savewild, /q <text>",
+            self._say(self.txt_chat, "  commands: /maintenance (opens the MAINTENANCE screen), /chart [codes], /common, /torque <part>, /fsm <words>, /fluids <system>, /part <name or number>, /debate [q] (or end your text with /debate), /save, /wildcard [q], /savewild, /wide (across all cars; /wide clear), /q <text>",
                       T.AMBER)
             return
 
@@ -199,6 +209,28 @@ class ChatScreen:
 
         active_dtcs, q_text = self.session.retrieval_query(f"{recent} {msg}".strip())
         self._lookup(q_text, 5000, go, scraped=True, verified_only=True, dtcs=active_dtcs)
+
+    def act_wide(self):
+        """/wide: one cross-make pass (app/cross_make.py), shown here and kept with the case (wide_evidence), so chat,
+        /debate, /wildcard and Final Diagnosis reason from it (wide, then narrow) without running it again."""
+        active_dtcs, q_text = self.session.retrieval_query()
+        if not (active_dtcs or q_text or self.session.get("telemetry")):
+            self._say(self.txt_chat, "  /wide needs codes, symptoms or live data in the case first.", T.AMBER)
+            return
+        self._say(self.txt_chat, "  [*] Looking across every make's owner reports...", T.MUTED)
+        w = WideWorker(self.retriever, active_dtcs, q_text, self.session.get("telemetry") or "")
+        self.wide_worker = w
+
+        def done(text):
+            if not text:
+                self._say(self.txt_chat, "  no owner-confirmed fixes found across makes for this case", T.AMBER)
+                return
+            self.session.set("wide_evidence", text)
+            self._say(self.txt_chat, text, T.TEXT, who="Across all cars")
+            self._say(self.txt_chat, "  [✓] kept with the case: chat, debate, wildcard and the verdict will use it "
+                      "(/wide clear removes it)", T.OK)
+        w.result.connect(done)
+        w.start()
 
     def act_debate(self, question):
         """The competing explanations weighed against the same evidence (no role-played sides).

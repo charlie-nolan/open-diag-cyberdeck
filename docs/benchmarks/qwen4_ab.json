@@ -1,0 +1,815 @@
+{
+ "cases": [
+  {
+   "id": "mercedes_benz_430",
+   "car": "1998 Mercedes Benz SLK",
+   "codes": [
+    "P0170",
+    "P0302",
+    "P0105",
+    "P0450"
+   ],
+   "fix": "second cylinder's spark plug and MAF sensor"
+  },
+  {
+   "id": "infiniti_413",
+   "car": "2008 Infiniti G37",
+   "codes": [
+    "P0456"
+   ],
+   "fix": "fuel pump"
+  },
+  {
+   "id": "infiniti_505",
+   "car": "2004 Infiniti G35",
+   "codes": [
+    "P1168",
+    "P1051"
+   ],
+   "fix": "starter"
+  },
+  {
+   "id": "dodge_1459",
+   "car": "2001 Dodge Ram 2500",
+   "codes": [
+    "P1391"
+   ],
+   "fix": "CKP sensor"
+  },
+  {
+   "id": "jeep_2597",
+   "car": "2005 Jeep TJ",
+   "codes": [
+    "P0301"
+   ],
+   "fix": "spark plug"
+  },
+  {
+   "id": "jeep_1467",
+   "car": "2003 Jeep TJ",
+   "codes": [
+    "P1494"
+   ],
+   "fix": "starter, master cylinder, slave cylinder"
+  },
+  {
+   "id": "gmc_204",
+   "car": "2009 Gmc Yukon",
+   "codes": [
+    "P0300"
+   ],
+   "fix": "MAF"
+  },
+  {
+   "id": "audi_513",
+   "car": "2003 Audi A4",
+   "codes": [
+    "P0301"
+   ],
+   "fix": "Alarm wiring"
+  },
+  {
+   "id": "audi_45",
+   "car": "2002 Audi A4",
+   "codes": [
+    "P0302",
+    "P0301"
+   ],
+   "fix": "coil pack"
+  },
+  {
+   "id": "volkswagen_3342",
+   "car": "2004 Volkswagen Golf",
+   "codes": [
+    "P0299"
+   ],
+   "fix": "Black and white check valve"
+  },
+  {
+   "id": "volkswagen_2062",
+   "car": "2009 Volkswagen GTI",
+   "codes": [
+    "P2015",
+    "P0507",
+    "P0171"
+   ],
+   "fix": "intake manifold"
+  },
+  {
+   "id": "volvo_481",
+   "car": "2004 Volvo V70",
+   "codes": [
+    "P0303",
+    "P0193",
+    "P0300",
+    "P0301"
+   ],
+   "fix": "coils"
+  },
+  {
+   "id": "volvo_466",
+   "car": "2010 Volvo XC70",
+   "codes": [
+    "P0116",
+    "P0193"
+   ],
+   "fix": "fuel rail pressure sensor"
+  },
+  {
+   "id": "mitsubishi_209",
+   "car": "2006 Mitsubishi Outlander",
+   "codes": [
+    "P0335"
+   ],
+   "fix": "Crankshaft Sensing Blade"
+  },
+  {
+   "id": "honda_347",
+   "car": "2007 Honda Element",
+   "codes": [
+    "P2646"
+   ],
+   "fix": "vtec solenoid filter/gasket"
+  },
+  {
+   "id": "honda_3113",
+   "car": "2003 Honda Element",
+   "codes": [
+    "P2647"
+   ],
+   "fix": "grounding wires"
+  },
+  {
+   "id": "ford_482",
+   "car": "1998 Ford Ranger",
+   "codes": [
+    "P0171",
+    "P0174"
+   ],
+   "fix": "MAF sensor"
+  },
+  {
+   "id": "ford_1018",
+   "car": "2007 Ford Mustang",
+   "codes": [
+    "P0171",
+    "P0174"
+   ],
+   "fix": "Mass Airflow Sensor"
+  },
+  {
+   "id": "subaru_13685",
+   "car": "2007 Subaru Outback",
+   "codes": [
+    "P0500"
+   ],
+   "fix": "ABS wheel sensor"
+  },
+  {
+   "id": "subaru_9403",
+   "car": "2010 Subaru Legacy",
+   "codes": [
+    "P0304"
+   ],
+   "fix": "ignition coils, valve cover gaskets, spark plug tube gaskets"
+  },
+  {
+   "id": "nissan_1885",
+   "car": "2012 Nissan Frontier",
+   "codes": [
+    "P0101",
+    "P0171"
+   ],
+   "fix": "mass airflow sensor"
+  },
+  {
+   "id": "nissan_1529",
+   "car": "2010 Nissan 370z",
+   "codes": [
+    "P0300"
+   ],
+   "fix": "gas tank cap"
+  },
+  {
+   "id": "mazda_1121",
+   "car": "2004 Mazda RX8",
+   "codes": [
+    "P0336"
+   ],
+   "fix": "coils"
+  },
+  {
+   "id": "mazda_4540",
+   "car": "2004 Mazda RX8",
+   "codes": [
+    "P0302"
+   ],
+   "fix": "fuel pump"
+  },
+  {
+   "id": "chevrolet_2397",
+   "car": "2010 Chevrolet Camaro",
+   "codes": [
+    "P0302"
+   ],
+   "fix": "coil"
+  },
+  {
+   "id": "chevrolet_9964",
+   "car": "2004 Chevrolet Suburban",
+   "codes": [
+    "P0171",
+    "P0174"
+   ],
+   "fix": "fuel filter"
+  },
+  {
+   "id": "bmw_6551",
+   "car": "1998 Bmw 323is",
+   "codes": [
+    "P0420"
+   ],
+   "fix": "catalytic converter"
+  },
+  {
+   "id": "bmw_1642",
+   "car": "2006 Bmw 330i",
+   "codes": [
+    "P0420"
+   ],
+   "fix": "O2 sensors"
+  },
+  {
+   "id": "hyundai_465",
+   "car": "2008 Hyundai Tucson",
+   "codes": [
+    "P0703"
+   ],
+   "fix": "tail lights"
+  }
+ ],
+ "rule": "rank of the issue that names the part the owner confirmed fixed it (wiring/circuit alone does not count unless wiring was the fix; for multi-part fixes any of the parts); 0 = not listed; raw arms list at most 3",
+ "judgement_calls": [
+  "hyundai_465 q6_home_steps: 'Tail Light Circuit Ground Connection Fault' counted",
+  "chevrolet_9964 qwen36_home_steps: 'Low Fuel Pressure/Volume' not counted (names no part)",
+  "volvo_481: spark plugs count (fix was coils, plugs, PCV tube)",
+  "volkswagen_2062: runner flap / tumble flaps count (integrated in the manifold that was replaced)",
+  "mitsubishi_209 q6_raw: tone wheel / reluctor ring = sensing blade",
+  "mercedes_benz_430 q4_raw: coil pack is not the loose spark plug",
+  "q4_think: 5 cases answered NEEDS MORE DATA (the prompt's stop rule) and count as not listed",
+  "mercedes_benz_430 q4_think: 'Cylinder 2 ignition and compression' not counted (does not name the plug)",
+  "NEEDS MORE DATA refusals: q6_think 2, q4_onepass 4, q6_onepass 4 (count as not listed)",
+  "'CKP sensor / wiring' and 'CKP sensor circuit' count as naming the sensor; a wiring/connector-only name does not",
+  "q4_think_minp: 2 NEEDS MORE DATA refusals; q4_think_tuned: jeep_2597 used its whole token budget thinking and gave no answer (counts as not listed)"
+ ],
+ "arms": [
+  {
+   "key": "qwen36_home_steps",
+   "label": "Qwen3.6 35B Q4, Home steps",
+   "note": "current model; DBs, 8 calls",
+   "ranks": [
+    3,
+    2,
+    0,
+    4,
+    1,
+    2,
+    0,
+    4,
+    2,
+    0,
+    1,
+    2,
+    1,
+    0,
+    5,
+    2,
+    2,
+    1,
+    1,
+    2,
+    1,
+    0,
+    0,
+    0,
+    2,
+    0,
+    4,
+    4,
+    0
+   ],
+   "seconds": 58.4,
+   "tok_s": 38.6
+  },
+  {
+   "key": "q4_raw",
+   "label": "Qwen4 Q4, raw",
+   "note": "no DBs, 3 guesses",
+   "ranks": [
+    0,
+    0,
+    0,
+    0,
+    3,
+    1,
+    2,
+    0,
+    2,
+    0,
+    1,
+    2,
+    3,
+    0,
+    1,
+    0,
+    1,
+    2,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    1,
+    3,
+    3,
+    0,
+    3
+   ],
+   "seconds": 13.8,
+   "tok_s": 37.5
+  },
+  {
+   "key": "q6_raw",
+   "label": "Qwen4 Q6, raw",
+   "note": "no DBs, 3 guesses",
+   "ranks": [
+    0,
+    2,
+    0,
+    2,
+    1,
+    1,
+    0,
+    0,
+    1,
+    0,
+    1,
+    2,
+    1,
+    2,
+    2,
+    0,
+    1,
+    2,
+    3,
+    2,
+    1,
+    0,
+    0,
+    0,
+    1,
+    0,
+    1,
+    0,
+    0
+   ],
+   "seconds": 14.2,
+   "tok_s": 32.5
+  },
+  {
+   "key": "q4_home_steps",
+   "label": "Qwen4 Q4, Home steps",
+   "note": "DBs, 8 calls, Python ranks",
+   "ranks": [
+    2,
+    1,
+    0,
+    0,
+    2,
+    2,
+    0,
+    3,
+    1,
+    2,
+    2,
+    1,
+    1,
+    0,
+    3,
+    4,
+    5,
+    2,
+    2,
+    1,
+    2,
+    0,
+    0,
+    4,
+    1,
+    3,
+    1,
+    5,
+    5
+   ],
+   "seconds": 134.3,
+   "tok_s": 37.1
+  },
+  {
+   "key": "q6_home_steps",
+   "label": "Qwen4 Q6, Home steps",
+   "note": "DBs, 8 calls, Python ranks",
+   "ranks": [
+    2,
+    1,
+    5,
+    1,
+    2,
+    3,
+    0,
+    4,
+    0,
+    2,
+    2,
+    1,
+    1,
+    0,
+    5,
+    2,
+    1,
+    2,
+    5,
+    1,
+    2,
+    0,
+    0,
+    2,
+    1,
+    1,
+    1,
+    4,
+    2
+   ],
+   "seconds": 167.9,
+   "tok_s": 32.0
+  },
+  {
+   "key": "q4_onepass",
+   "label": "Qwen4 Q4, one pass",
+   "note": "DBs, model ranks, no thinking",
+   "ranks": [
+    0,
+    1,
+    0,
+    1,
+    1,
+    3,
+    0,
+    0,
+    1,
+    3,
+    2,
+    1,
+    1,
+    0,
+    3,
+    0,
+    2,
+    2,
+    2,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    2
+   ],
+   "seconds": 29.1,
+   "tok_s": 36.4
+  },
+  {
+   "key": "q6_onepass",
+   "label": "Qwen4 Q6, one pass",
+   "note": "DBs, model ranks, no thinking",
+   "ranks": [
+    0,
+    1,
+    0,
+    1,
+    0,
+    1,
+    0,
+    0,
+    1,
+    3,
+    2,
+    1,
+    1,
+    0,
+    3,
+    3,
+    2,
+    0,
+    2,
+    1,
+    2,
+    0,
+    0,
+    0,
+    1,
+    0,
+    1,
+    0,
+    0
+   ],
+   "seconds": 32.7,
+   "tok_s": 31.4
+  },
+  {
+   "key": "q4_think",
+   "label": "Qwen4 Q4, thinking",
+   "note": "DBs, one thinking pass",
+   "ranks": [
+    0,
+    2,
+    4,
+    1,
+    2,
+    1,
+    3,
+    4,
+    3,
+    3,
+    0,
+    1,
+    1,
+    0,
+    3,
+    4,
+    0,
+    0,
+    1,
+    0,
+    2,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    4,
+    3
+   ],
+   "seconds": 118.2,
+   "tok_s": 36.7
+  },
+  {
+   "key": "q6_think",
+   "label": "Qwen4 Q6, thinking",
+   "note": "DBs, one thinking pass",
+   "ranks": [
+    0,
+    2,
+    0,
+    2,
+    1,
+    2,
+    3,
+    5,
+    3,
+    3,
+    2,
+    3,
+    1,
+    0,
+    3,
+    4,
+    2,
+    0,
+    1,
+    1,
+    2,
+    0,
+    0,
+    0,
+    1,
+    2,
+    1,
+    4,
+    2
+   ],
+   "seconds": 159.3,
+   "tok_s": 32.0
+  },
+  {
+   "key": "q4_think_cross",
+   "label": "Qwen4 Q4, thinking + all-cars evidence",
+   "note": "DBs + cross-make block",
+   "ranks": [
+    0,
+    1,
+    0,
+    1,
+    1,
+    2,
+    3,
+    4,
+    1,
+    3,
+    2,
+    3,
+    1,
+    0,
+    3,
+    2,
+    1,
+    1,
+    1,
+    1,
+    2,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    4,
+    2
+   ],
+   "seconds": 166.2,
+   "tok_s": 37.8
+  },
+  {
+   "key": "q4_think_minp",
+   "label": "Qwen4 Q4, thinking, min_p 0.05",
+   "note": "DBs, one thinking pass",
+   "ranks": [
+    0,
+    1,
+    0,
+    2,
+    1,
+    2,
+    2,
+    3,
+    1,
+    4,
+    3,
+    3,
+    1,
+    0,
+    3,
+    3,
+    0,
+    2,
+    1,
+    1,
+    3,
+    0,
+    0,
+    0,
+    1,
+    0,
+    1,
+    0,
+    2
+   ],
+   "seconds": 123.9,
+   "tok_s": 38.5
+  },
+  {
+   "key": "q4_think_tuned",
+   "label": "Qwen4 Q4, thinking, all three changes",
+   "note": "min_p 0.05, no stop rule, all-cars",
+   "ranks": [
+    0,
+    1,
+    4,
+    2,
+    0,
+    3,
+    0,
+    4,
+    3,
+    3,
+    1,
+    1,
+    1,
+    0,
+    3,
+    3,
+    2,
+    2,
+    1,
+    1,
+    2,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    4,
+    2
+   ],
+   "seconds": 161.5,
+   "tok_s": 39.2
+  }
+ ],
+ "round1": {
+  "note": "first round: app sampling (temperature 0), 3,500-character context, steps mode",
+  "qwen36_q4": [
+   0,
+   1,
+   0,
+   4,
+   1,
+   1,
+   4,
+   0,
+   2,
+   0,
+   1,
+   4,
+   1,
+   0,
+   0,
+   1,
+   2,
+   2,
+   0,
+   1,
+   4,
+   0,
+   0,
+   5,
+   0,
+   1,
+   3,
+   1,
+   5
+  ],
+  "qwen4_q8": [
+   2,
+   1,
+   0,
+   0,
+   1,
+   3,
+   0,
+   3,
+   3,
+   3,
+   1,
+   1,
+   2,
+   0,
+   3,
+   4,
+   2,
+   4,
+   4,
+   2,
+   3,
+   0,
+   0,
+   0,
+   1,
+   2,
+   3,
+   3,
+   5
+  ]
+ },
+ "time_note": "Steps mode makes about 8 model calls per diagnosis; raw, one-pass and thinking arms make one.",
+ "speed": [
+  {
+   "label": "Qwen3.6 35B Q4 (Ollama)",
+   "note": "current Home chat model, not tuned here",
+   "after": 37.2
+  },
+  {
+   "label": "Qwen4 35B UD-Q8_K_XL",
+   "note": "llama.cpp; light tuning only",
+   "before": 14.75,
+   "after": 17.9
+  },
+  {
+   "label": "Qwen4 35B UD-Q6_K_XL",
+   "note": "llama.cpp; hill-climb tune",
+   "before": 30.6,
+   "after": 33.9
+  },
+  {
+   "label": "Qwen4 35B UD-Q4_K_XL",
+   "note": "llama.cpp; hill-climb tune",
+   "before": 35.8,
+   "after": 40.0
+  }
+ ],
+ "speed_note": "RTX 3070 8 GB + Ryzen 9 5900X, 16k context. Tuned = MTP draft depth 1, q8 KV cache, VRAM headroom 640 MiB."
+}

@@ -150,13 +150,16 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         self.lbl_llm.setObjectName("chip")
         top.addWidget(title, 1)
         top.addWidget(self.lbl_llm, 1)
-        if self.mgr.home:
-            self.b_deck_only = QPushButton("DECK ONLY")
-            self.b_deck_only.setCheckable(True)
-            self.b_deck_only.setChecked(self.mgr.deck_only)
-            self.b_deck_only.setToolTip("On: don't look for the home PC, answer with the deck's own models. Remembered.")
-            self.b_deck_only.toggled.connect(self.act_deck_only)
-            top.addWidget(self.b_deck_only)
+        self.cmb_source = QComboBox()
+        for label, key in (("MODELS: DECK", "deck"), ("MODELS: PC OLLAMA", "ollama"), ("MODELS: PC LLAMA.CPP", "llamacpp")):
+            self.cmb_source.addItem(label, key)
+        self.cmb_source.setCurrentIndex(self.cmb_source.findData(self._source_key()))
+        self.cmb_source.setToolTip("Which models answer, picked by hand. DECK: this deck's own models (RKLLM on the "
+                                   "deck). PC OLLAMA / PC LLAMA.CPP: the home PC's server; when the PC can't be reached "
+                                   "the deck's own models answer and the label says why. Remembered.")
+        self.cmb_source.currentIndexChanged.connect(lambda _i: self.act_source(self.cmb_source.currentData()))
+        if type(self.mgr).__name__ == "ModelManager":
+            top.addWidget(self.cmb_source)
         lay.addLayout(top)
 
         nav = ReflowRow()
@@ -220,14 +223,29 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         out = getattr(self, f"txt_{SCREENS[self.stack.currentIndex()][0]}")
         self._say(out, f"[error] {msg}", T.RED)
 
-    def act_deck_only(self, on):
+    def _source_key(self):
+        if not getattr(self.mgr, "home", False) or getattr(self.mgr, "deck_only", False):
+            return "deck"
+        return "llamacpp" if CFG.get("home_api") == "llamacpp" else "ollama"
+
+    def act_source(self, key):
+        """The model switch: deck (RKLLM), PC Ollama or PC llama.cpp. Saved to config.json (home, home_api, deck_only)."""
         if self.worker is not None and self.worker.isRunning():
-            self.b_deck_only.blockSignals(True)
-            self.b_deck_only.setChecked(not on)
-            self.b_deck_only.blockSignals(False)
+            self.cmb_source.blockSignals(True)
+            self.cmb_source.setCurrentIndex(self.cmb_source.findData(self._source_key()))
+            self.cmb_source.blockSignals(False)
             self.lbl_llm.setText("busy: wait for the current answer, or press STOP")
             self.lbl_llm.setStyleSheet(BUSY)
             return
+        on_deck = key == "deck"
+        if not on_deck:
+            CFG["home_api"] = key
+            save_config_key("home_api", key)
+            CFG["home"] = self.mgr.home = True
+            save_config_key("home", True)
+        self.act_deck_only(on_deck)
+
+    def act_deck_only(self, on):
         self.mgr.set_deck_only(on)
         save_config_key("deck_only", bool(on))
         if on and self.mgr.backend == "rkllm" and self.mgr.get_loaded("fast") is None:
