@@ -34,7 +34,7 @@ DEFAULT_CONFIG = {
     "home_context_len": 16384,
     "home_api": os.environ.get("CYBERDECK_HOME_API", "ollama"),
     "home_llamacpp_url": os.environ.get("CYBERDECK_HOME_LLAMACPP_URL", "http://127.0.0.1:8080/v1"),
-    "cross_make": False,
+    "cross_make": "auto",
     "home_llamacpp_think_deep": True,
     "keep_both_loaded": "auto",
     "verdict_blind_first": True,

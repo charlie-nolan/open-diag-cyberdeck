@@ -113,6 +113,8 @@ class Model:
         self.think = sampling == "think"
         if self.think:
             self.rec = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}
+        if self.rec and os.environ.get("AB_MIN_P"):
+            self.rec = dict(self.rec, min_p=float(os.environ["AB_MIN_P"]))
 
     def __call__(self, system, prompt, max_tokens, temperature=0.0):
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
@@ -230,7 +232,10 @@ def run(name, openai, ollama, sampling="app", tag="", mode="steps", budget=3500,
             ctx = context.case_context(r, q, budget, dtcs=case["codes"])
             rec["lookup_s"] = round(time.time() - t0, 1)
             prompt = verdict_pass1_prompt(top, case_text, ctx, most=5, flagged=dc.startswith("DATA CHECK"),
-                                          gate=True, maint=False)
+                                          gate=not os.environ.get("AB_NO_GATE"), maint=False)
+            if os.environ.get("AB_NO_GATE"):
+                prompt += ("\nAlways rank the causes from what is known. Where a reading or test result is missing, "
+                           "say in SUMMARY which one would help most; never stop without a ranked list.")
             text, st = m(DEEP_SYSTEM, prompt, max(512, min(2200 + 8192, 16384 - int(len(prompt) / 3.2) - 512)))
             rec["calls"].append(dict(st, step="think"))
             rec["final"] = text
