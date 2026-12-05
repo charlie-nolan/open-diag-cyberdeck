@@ -154,13 +154,19 @@ def held_out(case):
         d["threads"] = [x for x in d.get("threads", []) if not (url and url in (x.get("url") or ""))]
         return d
     community_ref.raw_threads = raw
+    import cross_make
+    if not getattr(cross_make, "_ab_orig", None):
+        cross_make._ab_orig = cross_make.gather
+    path = os.path.join(ROOT, "kb", case["db"])
+    cross_make.gather = lambda kb, codes=(), text="", exclude_threads=(), per_make=200, **kw: cross_make._ab_orig(
+        kb, codes, text, tuple(exclude_threads) + ((path, tid),), per_make, **kw)
     context.confirmed_fixes = lambda *a, **k: [x for x in cf(*a, **k) if not (url and url in x)]
 
 
 RAW_SYSTEM = "You are a master automotive technician."
 
 
-def run(name, openai, ollama, sampling="app", tag="", mode="steps", budget=3500):
+def run(name, openai, ollama, sampling="app", tag="", mode="steps", budget=3500, cross=False):
     sys.path.insert(0, os.path.join(ROOT, "app"))
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from ui import context
@@ -169,6 +175,7 @@ def run(name, openai, ollama, sampling="app", tag="", mode="steps", budget=3500)
     import sanity_check
     import verdict_steps as V
     m = Model(name, openai, ollama, sampling)
+    CFG["cross_make"] = bool(cross)
     cases = [json.loads(x) for x in open(CASES)]
     path = os.path.join(OUT, re.sub(r"[^\w.-]", "_", name + tag) + ".jsonl")
     done = {json.loads(x)["id"] for x in open(path)} if os.path.isfile(path) else set()
@@ -207,6 +214,16 @@ def run(name, openai, ollama, sampling="app", tag="", mode="steps", budget=3500)
             rec["final"] = text
         elif stop:
             rec.update(final=stop, ranking="", stopped=True)
+        elif mode == "onepass5":
+            q = " ".join(case["codes"] + [case["symptoms"]])
+            t0 = time.time()
+            ctx = context.case_context(r, q, budget, dtcs=case["codes"])
+            rec["lookup_s"] = round(time.time() - t0, 1)
+            prompt = verdict_pass1_prompt(top, case_text, ctx, most=5, flagged=dc.startswith("DATA CHECK"),
+                                          gate=True, maint=False)
+            text, st = m(DEEP_SYSTEM, prompt, 2200)
+            rec["calls"].append(dict(st, step="onepass5"))
+            rec["final"] = text
         elif mode == "think":
             q = " ".join(case["codes"] + [case["symptoms"]])
             t0 = time.time()
@@ -289,9 +306,10 @@ if __name__ == "__main__":
                    help="app: the app's temperatures (0 for verdict steps); qwen: Qwen's recommended non-thinking "
                         "sampling (temp 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5)")
     r.add_argument("--tag", default="", help="suffix for the output file, e.g. _qwensampling")
+    r.add_argument("--cross", action="store_true", help="add the [ACROSS ALL CARS] block (config cross_make)")
     r.add_argument("--budget", type=int, default=3500,
                    help="manual/knowledge characters: 3500 = the deck's size; Home on the PC uses 3x (10500)")
-    r.add_argument("--mode", choices=["steps", "onepass", "raw", "think"], default="steps",
+    r.add_argument("--mode", choices=["steps", "onepass", "onepass5", "raw", "think"], default="steps",
                    help="steps: Home PC Final Diagnosis; onepass: the window on an API backend (3 issues); "
                         "raw: the bare model, car + codes + symptoms only, no DB")
     sub.add_parser("sheet")
@@ -299,6 +317,6 @@ if __name__ == "__main__":
     if a.cmd == "cases":
         pick_cases(a.n, a.seed, a.per_make, a.exclude)
     elif a.cmd == "run":
-        run(a.name, a.openai, a.ollama, a.sampling, a.tag, a.mode, a.budget)
+        run(a.name, a.openai, a.ollama, a.sampling, a.tag, a.mode, a.budget, a.cross)
     else:
         sheet()
