@@ -190,7 +190,7 @@ class VerdictScreen:
         active_dtcs, q_text = self.session.retrieval_query()
         if not q_text:
             q_text = (self.session.get("intake_summary") or self.session.get("intake_note") or "")[:300]
-        self._lookup(q_text, 3500, go, dtcs=active_dtcs)
+        self._lookup(q_text, 3500, go, dtcs=active_dtcs, live=self.session.get("telemetry") or "")
 
     def _chain(self, role, prompt, then, **kw):
         """_run after the current worker's thread has finished (a done-callback runs before the thread ends)."""
