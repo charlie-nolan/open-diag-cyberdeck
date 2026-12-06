@@ -119,6 +119,22 @@ the bare model with no database text.
 - **A failure to guard against:** one thinking run spent its whole token budget thinking and wrote no answer. The app
   now reports that as an error line.
 
+### Confirmation on a fresh set (2026-12-05)
+
+Because the arms above were all tuned against the same 29 cases, the best arm was re-run on 53 new cases from 15
+makes (same rules, different seed, none shared with the first set; 2 are stopped by the data check, leaving 51).
+
+| Arm | Fix #1 | Top 3 | Top 5 | Time per case |
+|---|---|---|---|---|
+| Qwen3.6 Q4, Home steps (previous setup) | 13 (25%) | 26 (51%) | 36 (71%) | 56 s |
+| Qwen4 Q4, thinking + cross-make, default reasoning effort | 17 (33%) | 35 (69%) | 41 (80%) | 140 s |
+| Qwen4 Q4, thinking + cross-make, low reasoning effort | 16 (31%) | 35 (69%) | 39 (76%) | 91 s |
+
+The gain holds on cases the tuning never saw: about +7 points at rank one and +18 in the top three over the previous
+setup. Low reasoning effort gives the same result within noise in two thirds of the time, so it is the app's default
+(`home_llamacpp_effort`). On the first set, low effort scored 9 / 21 / 25 at 83 s and Q6 with the same setup
+9 / 20 / 23 at 162 s.
+
 ### Limits
 
 - 29 cases and one grader: a difference of two or three cases is noise. The ranking of arms, not the third digit, is

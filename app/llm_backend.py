@@ -394,7 +394,8 @@ class OpenAICompatModel:
                    "temperature": self.temperature if temperature is None else temperature,
                    "max_tokens": max_new_tokens or self.max_new_tokens, **self.options}
         if self.think is not None:
-            payload["chat_template_kwargs"] = {"enable_thinking": bool(self.think)}
+            payload["chat_template_kwargs"] = dict({"enable_thinking": bool(self.think)},
+                                                   **getattr(self, "template_extra", {}))
         headers = {"Content-Type": "application/json"}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
