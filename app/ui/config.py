@@ -36,6 +36,7 @@ DEFAULT_CONFIG = {
     "home_llamacpp_url": os.environ.get("CYBERDECK_HOME_LLAMACPP_URL", "http://127.0.0.1:8080/v1"),
     "cross_make": "auto",
     "home_llamacpp_think_deep": True,
+    "home_llamacpp_effort": "low",
     "keep_both_loaded": "auto",
     "verdict_blind_first": True,
     "verdict_steps": "auto",

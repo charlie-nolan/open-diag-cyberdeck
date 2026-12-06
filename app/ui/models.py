@@ -25,6 +25,7 @@ class ThinkingDeepModel(OpenAICompatModel):
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
         self.options = {"top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}
+        self.template_extra = {"reasoning_effort": k["effort"]} if k.get("effort") else {}
 
     def generate(self, prompt, on_token, keep_history=False, max_new_tokens=None, temperature=None):
         t = 1.0
@@ -105,7 +106,8 @@ class ModelManager:
                 if role == "think" else {})
         if role == "deep" and self.cfg.get("home_llamacpp_think_deep", True):
             return ThinkingDeepModel(have[0], system_prompt=system, url=url, key_env="", temperature=temp,
-                                     enable_thinking=True, template_kwargs=True)
+                                     enable_thinking=True, template_kwargs=True,
+                                     effort=self.cfg.get("home_llamacpp_effort", "low"))
         return OpenAICompatModel(have[0], system_prompt=system, url=url, key_env="", temperature=temp,
                                  enable_thinking=role == "think", template_kwargs=True, options=opts)
 
