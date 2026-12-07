@@ -136,6 +136,8 @@ class Session:
             out += "\nLive data against this car's manual (zones and status worked out by the deck):\n" + zones
         if self.get("saved_debate") and "saved_debate" not in exclude:
             out += "\nSaved debate (competing explanations weighed, unresolved):\n" + self.get("saved_debate")
+        if self.get("wide_evidence") and "wide_evidence" not in exclude:
+            out += "\n" + self.get("wide_evidence")
         if self.get("saved_wildcard") and "saved_wildcard" not in exclude:
             out += ("\nSaved wildcard ideas (long shots the mechanic wanted kept; unproven, weigh against the "
                     "evidence):\n" + self.get("saved_wildcard"))

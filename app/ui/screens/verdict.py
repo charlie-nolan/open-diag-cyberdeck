@@ -84,6 +84,8 @@ class VerdictScreen:
         if type(self.mgr).__name__ != "ModelManager" or getattr(self.mgr, "backend", "") in ("claude", "openai", "cli"):
             return False
         on_pc = bool(getattr(self.mgr, "home", False)) and not getattr(self.mgr, "pc_why", None)
+        if on_pc and CFG.get("home_api") == "llamacpp" and CFG.get("home_llamacpp_think_deep", True):
+            return False
         if on_pc:
             active = CFG.get("home_deep", "")
         elif getattr(self.mgr, "backend", "") == "ollama":
@@ -188,7 +190,7 @@ class VerdictScreen:
         active_dtcs, q_text = self.session.retrieval_query()
         if not q_text:
             q_text = (self.session.get("intake_summary") or self.session.get("intake_note") or "")[:300]
-        self._lookup(q_text, 3500, go, dtcs=active_dtcs)
+        self._lookup(q_text, 3500, go, dtcs=active_dtcs, live=self.session.get("telemetry") or "")
 
     def _chain(self, role, prompt, then, **kw):
         """_run after the current worker's thread has finished (a done-callback runs before the thread ends)."""

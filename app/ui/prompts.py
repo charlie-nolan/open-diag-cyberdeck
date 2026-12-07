@@ -50,6 +50,14 @@ def quick_question_prompt(question: str) -> str:
     )
 
 
+WIDE_TAG = "[ACROSS ALL CARS"
+
+
+def _wide(*texts) -> bool:
+    """True when /wide (or the cross_make lookup) put cross-make evidence in the case or the data."""
+    return any(WIDE_TAG in (t or "") for t in texts)
+
+
 def chat_prompt(case_text: str, ctx: str, msg: str, hist_lines=None, dc: str = "") -> str:
     top = f"{dc}\n\n" if dc else ""
     hist_block = ("CONVERSATION SO FAR:\n" + "\n".join(hist_lines) + "\n\n") if hist_lines else ""
@@ -58,6 +66,9 @@ def chat_prompt(case_text: str, ctx: str, msg: str, hist_lines=None, dc: str = "
         f"FSM & KNOWLEDGE DATA:\n{ctx or '(none)'}\n\n"
         f"{hist_block}Mechanic: {msg}\n"
         f"{CHAT_STYLE}"
+        + ("\nWide, then narrow: where it helps, say in a sentence what this usually turns out to be across cars "
+           "([ACROSS ALL CARS] counts), then what fits this car's design, manual and readings." if _wide(case_text, ctx)
+           else "")
     )
 
 
@@ -80,6 +91,9 @@ def debate_prompt(case_text: str, ctx: str, question: str, asked: bool = False) 
         "Then finish with:\n"
         "WHAT SETTLES IT: <the single quickest decisive test that separates them, and what each result proves>\n"
         "Do not pick a winner. Keep each explanation under 100 words."
+        + ("\nWide, then narrow: when [ACROSS ALL CARS] shows a common cross-car cause, make it one explanation and "
+           "weigh it against the explanation this car's own manual, cards or readings point to; FOR/AGAINST says which "
+           "tier each fact comes from (across cars / this model / manual)." if _wide(case_text, ctx) else "")
     )
 
 
@@ -102,6 +116,10 @@ def wildcard_prompt(case_text: str, ctx: str, question: str, rejected=None) -> s
         "1. <cause in one line>\n"
         "Clue: <case reading or symptom pointing here>\n"
         "Test: <cheap check that rules it in or out>"
+        + ("\nWide, then narrow: [ACROSS ALL CARS] lists what owners of other makes confirmed for the same code "
+           "meaning. Mechanisms that are common on other makes but rare or unreported on this one are good long shots; "
+           "use them only if this car has the part, and cite them as (across cars: mechanism, N threads)."
+           if _wide(case_text, ctx) else "")
     )
 
 
@@ -142,6 +160,15 @@ def verdict_pass1_prompt(top: str, case_text: str, ctx: str, most: int = 3,
         "ranked below evidence-backed issues unless readings or manual steps support them.\n"
         "- Never rank a verified-good or just-replaced part as Issue 1 (list last as a recheck only if evidence still points there).\n"
         "- [REPORTED CAUSES] / [COMMUNITY REPORTS] support ranking but never take Issue 1 without matching case readings, symptoms, or manual steps.\n"
+        + ("- Wide, then narrow: first name the mechanisms that physically produce these codes/symptoms on any car, using "
+           "[ACROSS ALL CARS] as evidence of what real cars had; drop the ones this car's design cannot have (check the "
+           "manual pages for its systems); then rank what is left with this car's own manual tree, cards and same-model "
+           "reports. Where this car's own data points elsewhere, it wins. Where the manual and this car's data are silent "
+           "on the problem, you may lead with a cause argued from [ACROSS ALL CARS] and scattered owner reports, stated "
+           "with confidence, if this car has the part: cite the counts and links, spell out the reasoning in WHY HERE, "
+           "and give the test that proves it on this car. This also lifts the community rule above for that case. "
+           "Say which tier each issue rests on (across cars / this model / manual).\n"
+           if _wide(case_text, ctx) else "")
         + ("- Do not build an issue on readings, codes, or parts flagged by DATA CHECK above.\n" if flagged else "")
         + (
             "- If evidence is too thin to rank causes (or rests on flagged data), stop and write ONLY:\n"
