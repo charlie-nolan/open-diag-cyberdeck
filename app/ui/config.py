@@ -51,7 +51,7 @@ DEFAULT_CONFIG = {
     "kb_engine": None,
     "diag_db": f"{ROOT}/subaru_diag.db",
     "knowledge_db": f"{ROOT}/test_subaru_knowledge.db",
-    "session_db": f"{ROOT}/session_active.db",
+    "session_db": os.environ.get("CYBERDECK_SESSION_DB", f"{ROOT}/session_active.db"),
     "auto_wide": True,
     "auto_wide_brief": True,
     "packet_dir": os.environ.get("CYBERDECK_PACKET_DIR", f"{ROOT}/business/deck_packets"),
