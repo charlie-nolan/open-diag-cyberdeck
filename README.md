@@ -445,8 +445,9 @@ with its community layer and holds roughly 160,000 manual sections, 6,500 torque
   search vectors built in. Pictures stay on the PC and are streamed when it's reachable, or shipped as small WebP
   files for the manuals that matter.
 - **Playing fair with data sources.** The Row52 junkyard crawler is switched off because Row52's terms forbid
-  scrapers, so yard inventory comes from lists you paste or alert emails. Forums whose robots.txt blocks AI
-  crawlers, or that sit behind Cloudflare, are skipped, never bypassed. Closed tools' internals are never extracted.
+  scrapers, so yard inventory comes from lists you paste or alert emails. Forum threads come from the Wayback Machine's
+  public copies, never from the live site. The pipeline checks each forum's robots.txt first and skips any that
+  block AI crawlers; the Ultimate Subaru pull ran before that check was added. Closed tools' internals are never extracted.
 - **Built for the field.** The finished deck has no touchscreen: everything works from the keyboard, and the
   trackball is a bonus. It runs from a Milwaukee M12 tool battery through a low-voltage cutoff and two buck
   converters, and the screen layout works in landscape or portrait. The dark theme's colours always mean the same
