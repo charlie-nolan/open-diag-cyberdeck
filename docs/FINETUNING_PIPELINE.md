@@ -84,8 +84,10 @@ sources that have already been checked:
 - YouTube diagnostic walkthrough transcripts that were reviewed and accepted (`kb/ingest_youtube.py`)
 
 Raw, unconfirmed forum replies are left out on purpose, because a small model trained on them picks up the habit of
-guessing parts. The learning rate is low (2e-5) and 10% of the SFT data is mixed back in, so the model learns how
-faults behave across makes without losing its ability to follow instructions.
+guessing parts. The learning rate is low (2e-5) and SFT examples are mixed back in, one for every 15 pretraining documents (at
+least 400), about 6% of the documents in the mix. That way the model learns how faults behave across makes without
+losing its ability to follow instructions. (Earlier versions of this page said 10%; the notebook has always used
+one in 15.)
 
 ### Stage 1: SFT over every mode
 
@@ -104,6 +106,16 @@ After Stage 1, the new model answers a set of hard prompts. Answers that fail `f
 the "chosen" side (`colab/cyberdeck_colab_multistage_finetune.ipynb`, DPO beta 0.1). The first version collected its
 pairs from the stock model instead (`finetune/collect_onpolicy_dpo.py`). Those pairs go stale once Stage 1 has
 changed the model's habits, so the current pipeline collects them again from the model being trained.
+
+Two bugs in the Stage 2 cell were fixed on 2026-12-07, so the Stage 2 checkpoints trained before that date
+include both:
+
+- The old first-version pairs (`data/dpo_deep.jsonl`, `data/dpo_fast.jsonl`) were still being mixed in with the
+  fresh ones. They are now off unless `MIX_V1_DPO_PAIRS = True`.
+- Prompts were cut to 3,200 tokens from the end before the model answered, so on a long prompt the model never saw
+  the end of the question or the start of its own turn, and its "rejected" answer was written to a different prompt
+  than the one stored in the pair. Prompts are no longer cut: one too long to leave room for an answer within
+  `MAX_LEN` is skipped and counted. The live pairs are cached under a new file name so old ones are not reused.
 
 ### Stage 3: blend and export
 
