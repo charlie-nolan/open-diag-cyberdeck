@@ -1,82 +1,126 @@
-# Cyberdeck Prompt Architecture, Multi-Stage Fine-Tuning & RKLLM Edge Deployment
+# Prompts, fine-tuning and RKLLM export
 
-This document explains the architectural reasoning behind two coupled upgrades to the Open Diagnostic Cyberdeck:
-1. **Unifying and rebalancing all runtime prompts (`app/ui/prompts.py`)** before fine-tuning so every screen, verifier, and model role reinforces the others.
-2. **A multi-stage domain post-training and edge-quantization pipeline** (`CPT -> Multi-Mode SFT -> Live On-Policy Critique & DPO -> RKLLM W8A8_G128 / W8A8`) tailored specifically to running offline on an Orange Pi 5 (RK3588 NPU; with optional `RK3576` `W4A16_G128` support).
+Status: experimental. The app still ships the stock Qwen3 models on the deck (`app/ui/config.py`). The fine-tuned
+models described here are trained and tested on the PC and in Colab, and none of them is the deck default yet.
 
----
+Why fine-tune at all: the stock 4B models do run on the Orange Pi's NPU off battery, but their answers are rigid.
+They follow the prompt's rules so literally that they stop reasoning past the manual page in front of them. The goal
+is a deck model that reasons more freely across the evidence (the manual, the baked cards, owner fixes from many
+makes) while still citing a source for every spec, step and part number.
 
-## 1. Why the Prompts Were Redesigned Before Fine-Tuning (`app/ui/prompts.py`)
+This page covers two linked pieces of work:
 
-The original GUI prompts evolved piecemeal before the 27-make diagnostic database existed, before multi-make DTC card baking, and before custom fine-tuning was planned. Auditing all 11 LLM call sites exposed four structural flaws that would have been baked into any fine-tuned weights if left unfixed:
+1. All runtime prompts moved into one file, `app/ui/prompts.py`, before any training, so the app and the training
+   data use the same text.
+2. A training pipeline in `finetune/` and `colab/`: continued pretraining, then supervised fine-tuning (SFT) over
+   every app mode, then preference training (DPO) on the model's own mistakes, then export to RKLLM for the deck.
 
-1. **Speed vs. Depth Mismatch:** Un-tuned edge models tended to either ramble into slow, hallucinated essays on the RK3588 NPU or—when constrained to 2-5 terse sentences—produce answers too shallow compared to streaming larger models from a desktop PC. Rebalancing Brainstorm to **3-6 dense mechanic sentences** (explaining *why* briefly, naming the cheapest decisive test first, and stating what each outcome proves) and expanding verdict issue budgets to ~130 words gives thorough shop-floor guidance without NPU latency bloat.
-2. **Duplicate Prefill Bloat (~250 wasted tokens/turn):** `FAST_SYSTEM`, `CHAT_STYLE`, and inline chat wrappers repeated the same grounding rules three times on every turn, consuming precious 4096-token NPU context and slowing time-to-first-token. Consolidating into a single concise `app/ui/prompts.py` frees ~250-350 tokens per turn for actual OEM manual procedures, live OBD-II readings, and verified owner fixes.
-3. **System/User Prompt Collisions:** `/debate` previously ran on the `fast` role under `FAST_SYSTEM` (*"plain sentences, no headings, no lists"*), directly contradicting its own user prompt (`IDEA / FOR / AGAINST / COST / WHAT SETTLES IT`). Similarly, `/q` general questions ran under `FAST_SYSTEM`'s *"vehicle named in the CASE"* instruction despite having no `CASE` attached.
-4. **Train/Inference Drift & Missing Mode Handoffs:** `Saved debate` and `Saved wildcard` notes were appended to `case_summary()` without telling Final Diagnosis how to weigh them, and Final Diagnosis assumed OBD-II DTCs were always present (`"Cover every code"`). Putting every prompt template in `app/ui/prompts.py`—imported directly by both the PyQt6 UI screens and `finetune/`—guarantees exact byte-for-byte parity between training and deployment.
+## 1. Why the prompts were redone first
 
-### Unified Mode Routing & Prompt Contract
+The prompts had grown one screen at a time. A model fine-tuned on them would have learned their problems too, so
+all 11 places the app calls a model were checked first. Four problems came up:
 
-| Mode | Prompt Builder | Role | Design Reasoning |
+- Length. Small models either rambled (slow on the NPU, and more room to invent things) or, when held to 2-5
+  sentences, were too shallow next to the PC models. Brainstorm now asks for 3-6 sentences: why, the cheapest test
+  that settles it, and what each result means. Final Diagnosis gets about 130 words per issue.
+- Repeated rules. The same grounding rules were sent three times per chat turn, about 250-350 tokens out of a 4,096
+  token NPU context. They are now sent once, and that room goes to manual text and live data.
+- Prompts that contradicted each other. `/debate` ran under the chat system prompt ("no headings, no lists") while
+  its own prompt asked for IDEA / FOR / AGAINST / COST / WHAT SETTLES IT. `/q` was told about "the vehicle named in
+  the CASE" when there was no case. `/debate` now runs on the deep model with the deep system prompt, and `/q` has
+  its own prompt.
+- Missing handoffs. Saved debate and wildcard notes were added to the case without telling Final Diagnosis how to
+  weigh them, and Final Diagnosis assumed there was always a trouble code. Both are handled now.
+
+Both the app screens and `finetune/` import the prompts from `app/ui/prompts.py`, so training and use see the same
+text.
+
+| Mode | Prompt builder | Model role | Notes |
 |---|---|---|---|
-| **Intake Summary** | `intake_summary_prompt` | `fast` (`temp=0.1`) | Deterministic 3-line extraction from voice transcription |
-| **Quick Question `/q`** | `quick_question_prompt` | `fast` | Decoupled from vehicle `CASE` for impromptu field questions |
-| **Brainstorm / Chat** | `chat_prompt` | `fast` | Deduplicated rules; balances depth against fast interactive NPU response |
-| **`/debate`** | `debate_prompt` | **`deep`** (`debate_model`) | Moved to `DEEP_SYSTEM` so the larger model weighs 2-3 competing causes + decisive separating test without picking a winner |
-| **`/wildcard`** | `wildcard_prompt` | `deep` (`temp=0.7`) | 5 unlikely-but-physically-possible causes grounded in `[FSM/CHARM]` citations or explicit `(not in manual)` tags; checked by `wildcard_check.py` |
-| **Final Diagnosis** | `verdict_pass1_prompt` / `verdict_pass2_prompt` | `deep` (`temp=0.0`) | First-class no-code/symptom-only diagnosis, explicit `Saved debate` & `Saved wildcard` weighing rules, and automatic **1-shot verdicts** for fine-tuned `*-Diag*` models (`_steps_mode` keeps multi-step `verdict_steps` for stock un-tuned models) |
-| **Repair SOP** | `sop_prompt` | `deep` | Grounded strictly in deterministic DB `SPECS` (`see FSM` whenever a spec is missing) |
+| Intake summary | `intake_summary_prompt` | fast, temperature 0.1 | Three-line summary of a dictated note |
+| Quick question `/q` | `quick_question_prompt` | fast | No case attached |
+| Brainstorm / chat | `chat_prompt` | fast | Rules sent once per turn |
+| `/debate` | `debate_prompt` | deep | Weighs 2-3 causes and names the test that separates them, without picking a winner |
+| `/wildcard` | `wildcard_prompt` | deep, temperature 0.7 | Five unlikely but physically possible causes, each cited or marked "not in manual", checked by `app/wildcard_check.py` |
+| Final Diagnosis | `verdict_pass1_prompt`, `verdict_pass2_prompt` | deep, temperature 0 | Works with no codes; one pass for fine-tuned `-Diag` models, the step-by-step `app/verdict_steps.py` for stock models |
+| Repair procedure | `sop_prompt` | deep | Specs come only from the database; "see FSM" when there's none |
 
----
+## 2. Which RKLLM formats fit which board
 
-## 2. Offline Orange Pi 5 Split (`RK3588` `W8A8_G128` / `W8A8` vs `RK3576` `W4A16_G128`)
+From the `rkllm-toolkit` 1.3.1 documentation: the RK3588 (Orange Pi 5) takes 8-bit weights (`w8a8`, and the
+group-wise `w8a8_g128`, `w8a8_g256`, `w8a8_g512`). The 4-bit `w4a16_g128` format is for the RK3576, RK3562 and
+RV1126B only.
 
-Hardware verification against Rockchip `rkllm-toolkit==1.3.1` confirms that **RK3588 NPU supports 8-bit group-wise / channel-wise weights (`w8a8`, `w8a8_g128`, `w8a8_g256`, `w8a8_g512` with `normal` calibration)**, whereas `w4a16_g128` (`grq`) is supported on **RK3576 / RK3562 / RV1126B only**:
+- On the Orange Pi 5 (RK3588, 16 GB) a 4B model in `w8a8` or `w8a8_g128` is about 4.6-4.8 GB. A 9B model is about
+  9.6 GB, so it can only be loaded by swapping it with the fast model.
+- The RK3576 export option exists in the scripts for other boards. I don't own an RK3576, so nothing here has been
+  run on one.
 
-- **RK3588 4B Deck Pair (~4.6–4.8 GB per model on 16 GB Orange Pi 5):**
-  - **`fast` / `deep` (`Qwen3-4B-Diag_W8A8_G128_RK3588.rkllm` or `W8A8`, ~4.6–4.8 GB):** ~6.2–6.8 tok/s decode; handles Intake Summary, Brainstorm Chat, `/q`, `/common`, 1-Shot Final Diagnosis, and Repair SOPs.
-  - **`deep` alternative (`Qwen3.5-9B-Diag_W8A8_G128_RK3588.rkllm`, ~9.6 GB):** Heavyweight 1-Shot Final Diagnosis / `/debate` / `/wildcard` (~2.8 tok/s decode, swapped against `fast` on 16 GB RAM).
-- **RK3576 (`W4A16_G128` + `grq`):** Runs `4B (~2.5 GB)` + `9B (~5.4 GB)` resident simultaneously (~7.9 GB total).
-
----
-
-## 3. Multi-Stage Domain Fine-Tuning & Edge-NPU Pipeline
-
-The training pipeline combines four complementary stages—each chosen to solve a specific failure mode of small offline diagnostic models:
+## 3. The training stages
 
 ```mermaid
 flowchart LR
-    S0["Stage 0: Curated Automotive CPT\n(~15.3M clean tokens + 10% replay)\nfinetune/build_clean_cpt_corpus.py"]
-    S1["Stage 1: Multi-Mode SFT\n(Verdict, Chat, Debate, Wildcard,\nSOP, verdict_steps, Field /q)\nfinetune/build_multimode_dataset.py"]
-    S2["Stage 2: Live On-Policy Critique\n& Fresh DPO\n(faithfulness + wildcard_check)"]
-    S3["Stage 3: Checkpoint Soup (70/30)\n+ 512-Case RKLLM Export\ntools/export_qwen3_rkllm.py"]
+    S0["Stage 0: continued pretraining\nfinetune/build_clean_cpt_corpus.py"]
+    S1["Stage 1: SFT over every mode\nfinetune/build_multimode_dataset.py"]
+    S2["Stage 2: DPO on the model's own mistakes\ncolab/cyberdeck_colab_multistage_finetune.ipynb"]
+    S3["Stage 3: checkpoint blend + RKLLM export\ntools/export_qwen3_rkllm.py"]
     S0 --> S1 --> S2 --> S3
 ```
 
-### Stage 0 — Curated Domain-Adaptive Continued Pretraining (`finetune/build_clean_cpt_corpus.py`)
-- **Why curated CPT instead of raw unfiltered forum dumps:** Training next-token prediction on unconfirmed forum replies teaches small 4B-9B models bad parts-cannon habits and wrong guesses. Instead, Stage 0 packs strictly high-signal, audited automotive sources across 27 makes (with held-out evaluation vehicles strictly excluded):
-  - Verified / OP-confirmed extracted community diagnostic threads (symptoms, tests performed, ruled-out parts, confirmed fixes)
-  - Baked multi-make DTC diagnostic cards (`colab/export_card_packets.py` + `colab/cyberdeck_colab_bake_cards.ipynb` + `colab/import_baked_cards.py`)
-  - OEM service manual *"Description & Operation / Theory / Symptom Diagnosis"* sections
-  - NHTSA TSBs, recalls, and defect investigations
-  - Peer-reviewed diagnostic Mechanics StackExchange Q&As (accepted, `score >= 3`, general trivia filtered out)
-  - Accepted master-tech YouTube diagnostic walkthrough transcripts
-- **Why gentle LR (`2e-5`) + 10% SFT replay:** Bakes cross-vehicle failure priors (how ignition coils, vacuum leaks, fuel trims, grounds, and chronic platform defects behave across makes) into the weights without eroding instruction-following fidelity.
+The training data comes from the 27 makes that have community data extracted so far (the `ALL_MAKES` list in
+`finetune/build_diag_dataset.py`), not from all 53 make databases. Cars chosen with `--holdout` are left out of every
+stage so they can be used for testing.
 
-### Stage 1 — Multi-Mode SFT with Baked-In Debate & Wildcard Logic (`finetune/build_multimode_dataset.py`)
-- **Why train all modes together in one shuffled stage:** Running a separate community-talk pass *after* structured verdict tuning causes catastrophic forgetting and format drift. Shuffling all modes into one Stage 1 pass—using the exact prompts from `app/ui/prompts.py` and `app/verdict_steps.py`—teaches clean context switching: natural mechanic reasoning in Brainstorm / `/q` and strict structured rigor in Final Diagnosis / SOP.
-- **Why explicitly distill `/debate`, `/wildcard`, and internal diagnostic logic:** Rather than relying on fragile prompt engineering at inference time, distilling high-capacity teacher reasoning directly on `/debate` (weighing competing hypotheses + decisive separating tests), `/wildcard` (non-obvious cross-system interactions strictly checked by `wildcard_check.py`), no-code mechanical troubleshooting, YouTube walkthroughs, and driveway `/q` curveballs bakes structured diagnostic logic directly into the offline weights.
-- **Hard verification gates:** Every training sample must pass `app/faithfulness.py`, `app/answer_check.py`, or `app/wildcard_check.py` before entering the dataset.
+### Stage 0: continued pretraining
 
-### Stage 2 — Live On-Policy Student Critique & Fresh DPO (`colab/cyberdeck_colab_multistage_finetune.ipynb`)
-- **Why live on-policy critique after Stage 1:** Static preference pairs collected from an un-tuned stock model quickly go stale once CPT and SFT reshape the model's behavior. Stage 2 runs the newly merged Stage 1 model itself across tough Verdict, Debate, Wildcard, No-Code, and SOP probes, flags every remaining hallucination or formatting slip programmatically with `faithfulness.check()` and `wildcard_check.check()`, pairs those live failures (`rejected`) against verified teacher gold answers (`chosen`), and runs fresh DPO (`beta=0.1`) targeting *that exact model's* residual weaknesses.
+`finetune/build_clean_cpt_corpus.py` builds a corpus of roughly 15-30 million tokens (the script's own estimate) from
+sources that have already been checked:
 
-### Stage 3 — Edge-NPU Checkpoint Blending & Per-Model RKLLM Calibration (`tools/export_qwen3_rkllm.py`)
-- **Why optimize explicitly for RKLLM deployment:** Quantizing to edge NPU precision can erode BF16 accuracy if calibrated on mismatched chat templates or generic text. Stage 3 saves `Stage1_SFT`, `Stage2_DPO`, and a shard-by-shard FP32-accumulated `70/30` **Model Soup** blend, then exports to `W8A8_G128` / `W8A8` (`RK3588`) or `W4A16_G128` (`RK3576`) using a **512-case stratified multi-mode Cyberdeck calibration set** rendered through each model's own ChatML template (`--calib-json`).
+- community threads where the owner confirmed the fix (symptoms, tests, what was ruled out, the fix)
+- baked DTC cards (`colab/export_card_packets.py`, `colab/cyberdeck_colab_bake_cards.ipynb`, `colab/import_baked_cards.py`)
+- the "description and operation", theory and symptom sections of the manuals
+- NHTSA TSBs, recalls and investigations
+- accepted Mechanics StackExchange answers with a score of 3 or more
+- YouTube diagnostic walkthrough transcripts that were reviewed and accepted (`kb/ingest_youtube.py`)
 
----
+Raw, unconfirmed forum replies are left out on purpose, because a small model trained on them picks up the habit of
+guessing parts. The learning rate is low (2e-5) and 10% of the SFT data is mixed back in, so the model learns how
+faults behave across makes without losing its ability to follow instructions.
 
-## 4. Benchmarks & Colab RKLLM Export
+### Stage 1: SFT over every mode
 
-- **Blind Multi-Make Benchmark Results & Charts:** See [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) for the v1 blind holdout comparison (`Stock Base` vs `Local QLoRA r=32` vs `Colab A100 BF16 r=64`), training convergence curves (`4B` and `Qwen3.5-9B`), and simulated RK3588 NPU final-question latency.
-- **Colab Batch RKLLM v1.3.1 Exporter:** See [colab/cyberdeck_colab_export_rkllm.ipynb](../colab/cyberdeck_colab_export_rkllm.ipynb) for GPU/High-RAM batch conversion of Drive checkpoints to `RK3588` `.rkllm` binaries with compact domain calibration and `drive.flush_and_unmount()` safety.
+`finetune/build_multimode_dataset.py` writes training examples for Final Diagnosis, chat, `/debate`, `/wildcard`,
+repair procedures, step mode, no-code cases and `/q`, all using the app's real prompts. A larger teacher model writes
+the answers (by default `qwen3.6:35b-a3b-q4_K_M` through Ollama, or any OpenAI-compatible server with
+`--teacher-api openai`). All modes are trained together in one shuffled pass, because training one mode after another
+made the model forget the earlier formats.
+
+Every example has to pass `app/faithfulness.py`, `app/answer_check.py` or `app/wildcard_check.py` before it goes in.
+
+### Stage 2: DPO on the model's own mistakes
+
+After Stage 1, the new model answers a set of hard prompts. Answers that fail `faithfulness.check()` or
+`wildcard_check.check()` become the "rejected" side of a pair, and the teacher's checked answer for the same prompt is
+the "chosen" side (`colab/cyberdeck_colab_multistage_finetune.ipynb`, DPO beta 0.1). The first version collected its
+pairs from the stock model instead (`finetune/collect_onpolicy_dpo.py`). Those pairs go stale once Stage 1 has
+changed the model's habits, so the current pipeline collects them again from the model being trained.
+
+### Stage 3: blend and export
+
+The Stage 1 and Stage 2 checkpoints are saved, along with a 70/30 blend of the two. `tools/export_qwen3_rkllm.py`
+converts the chosen one to `.rkllm`, calibrated with 512 prompts from the app's own modes (built by
+`finetune/build_multimode_dataset.py`), rendered through the model's own chat template (`--calib-json`).
+
+## 4. A caution about the results
+
+The gates above (`faithfulness`, `answer_check`, `wildcard_check`) are used in three places: to filter the training
+data, to pick the DPO pairs, and to score the finished model. A model trained to pass a check will pass that check
+more often, whether or not it diagnoses better. So the pass-rate gains in [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md)
+partly measure the model learning the test. The blind judge comparison and the real-repair tests (owner-confirmed
+fixes, as in [BENCHMARK_QWEN4.md](BENCHMARK_QWEN4.md)) are the better guide, and a second, independent grader is
+still needed.
+
+## 5. Results and export
+
+- Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md).
+- Converting checkpoints to `.rkllm` in Colab: [colab/cyberdeck_colab_export_rkllm.ipynb](../colab/cyberdeck_colab_export_rkllm.ipynb).
