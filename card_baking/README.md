@@ -4,8 +4,9 @@ Pre-written diagnostic cards, one per trouble code, built on the desktop so the 
 A card lists the likely causes in order of how often owners confirmed them as the fix, each with its sources,
 plus the manual's test outline, specs and book labor copied straight from the database.
 
-Prepared 2026-10-16. Tested only against a fake llama-server and small fake DBs built with the real
-reddit_subaru.db and ultimatesubaru.db schemas. Not run on real data yet.
+First run 2026-10-18 (176 cards for the 1998-2002 Forester), then the 2003 Tahoe (1,686). As of Dec 2026 there
+are 11,261 cards across 20 makes, most baked in Google Colab with `colab/cyberdeck_colab_bake_cards.ipynb`
+(`colab/export_card_packets.py` out, `colab/import_baked_cards.py` back in).
 
 ## Files
 

@@ -1,12 +1,14 @@
 # How the databases, the models and live data fit together
 
-Six diagrams: how the databases are built (on the PC, once), what is inside a make's database, what
-happens on the deck every time you ask a question, what each Brainstorm/Chat mode does and saves, how
-Final Diagnosis builds its work plan, and how the per-code cards are baked. GitHub draws them from the Mermaid text below.
+Seven diagrams: how the databases are built (on the PC, once), what is inside a make's database, what
+happens on the deck every time you ask a question, what each Brainstorm/Chat mode does and saves, how the
+Suspects and Repair Plan screens turn the case into a job, how the older one-shot Final Diagnosis builds its plan,
+and how the per-code cards are baked. GitHub draws them from the Mermaid text below.
 
 The short version: **the models never answer from memory.** Python reads the car, judges every reading against
-the manual's ranges and pulls the right pages out of SQLite. The model only gets that evidence to reason over,
-and it has to cite it.
+the manual's ranges and pulls the right pages out of SQLite. The model gets that evidence, from this car's manual,
+owner fixes and the same fault on other makes, to reason over and rank, and it has to cite it. Specs and
+procedures always come from the manual.
 
 ## 1. Building the databases (PC, offline)
 
@@ -22,7 +24,7 @@ flowchart LR
         BOOKS["Public-domain repair books<br/>(Army/Navy manuals, EPA, Wikipedia)"]
     end
 
-    subgraph BUILD["Builders (kb/, chevrolet/, card_baking/)"]
+    subgraph BUILD["Builders (kb/, makes/, card_baking/)"]
         B1["build_subaru_kb.py<br/>charm · fsm · diag · labor"]
         B2["add_nhtsa.py · add_investigations.py<br/>add_stackexchange.py"]
         B3["build_community.py<br/>extract fixes (local LLM),<br/>audit for credibility"]
@@ -63,7 +65,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph MANUAL["Manual layer (ranked first)"]
+    subgraph MANUAL["Manual layer (the final word on specs and procedures)"]
         S["section<br/>every manual page, with its path<br/>and pictures"]
         SV["section_vehicle<br/>which years/models a page covers"]
         DTC["dtc + dtc_procedure<br/>code definitions and the<br/>step-by-step diagnostic trees"]
@@ -76,7 +78,7 @@ flowchart TB
         TZ["telem_zone<br/>healthy range per condition,<br/>each row quoting its manual page"]
         TPA["telem_path<br/>where the manual sends you<br/>when a reading is out of range"]
     end
-    subgraph COMM["Second-hand layer (ranked after the manual)"]
+    subgraph COMM["Second-hand layer (evidence the model can rank on, cited)"]
         CARD["dtc_card<br/>likely causes per code,<br/>counted from audited fixes"]
         KN["knowledge<br/>TSBs, recalls, complaints,<br/>confirmed forum fixes"]
     end
@@ -119,14 +121,14 @@ flowchart TB
     PICK --> PROC
 
     PROC --> CTX
-    RET --> CTX["Case context, in priority order<br/>1 manual diagnostic tree<br/>2 baked card causes<br/>3 best other manual page<br/>4 confirmed community fixes ('ideas only')"]
+    RET --> CTX["Case context<br/>1 manual diagnostic tree<br/>2 baked card causes<br/>3 best other manual page<br/>4 confirmed community fixes<br/>5 same fault on other makes (/wide)"]
 
     TSUM --> PROMPT
     CTX --> PROMPT["Prompt = case summary + live data judged<br/>+ earlier visits + evidence with sources<br/>+ rules: use only this, cite it"]
     HIST[("records/&lt;VIN&gt;.db<br/>this car's past readings,<br/>visits and chat")] -- "same readings last time" --> PROMPT
 
-    PROMPT --> LLM{{"LLM<br/>deck NPU: Qwen3 1.7B / 4B<br/>or home PC: Qwen3.6 35B / Qwen3-Next 80B"}}
-    LLM --> ANS["Answer: chat, Final Diagnosis,<br/>Repair Guide, with citations"]
+    PROMPT --> LLM{{"LLM<br/>deck NPU: Qwen3 1.7B / 4B<br/>or home PC: Qwen4 35B (llama.cpp)<br/>or Qwen3.6 35B / Qwen3-Next 80B (Ollama)"}}
+    LLM --> ANS["Answer: chat, suspects,<br/>Repair Guide, with citations"]
     ANS --> PARTS["Parts: names from the repair line →<br/>OEM numbers from labor table → QR codes"]
     ANS --> HIST
     READ --> HIST
@@ -178,17 +180,38 @@ flowchart TB
     C1 -- "your messages" --> NOTES["YOUR NOTES FROM CHAT<br/>(editable list)"]
     NOTES --> CASE
 
-    CASE --> FD["Final Diagnosis reads the whole case:<br/>saved debate weighed as unresolved,<br/>saved wildcard weighed only if the<br/>evidence backs it"]
+    CASE --> FD["Suspects (and the older Final Diagnosis)<br/>read the whole case: saved debate weighed<br/>as unresolved, saved wildcard weighed only<br/>if the evidence backs it"]
     CASE -- "filed with the visit<br/>(at intake, maintenance and verdict)" --> REC[("records/&lt;VIN&gt;.db<br/>this car's file:<br/>visit + case, readings, chat")]
     C6 --> REC
     REC -. "next time this car is scanned:<br/>past visits + same readings then vs now" .-> C3
 ```
 
-## 5. Final Diagnosis: from the whole case to a ranked work plan
+## 5. Suspects and Repair Plan: from the whole case to a job
+
+The main flow since Dec 2026 (`app/workflow.py`, `app/ui/screens/suspects.py`, `app/ui/screens/repairplan.py`). The
+model ranks; Python checks the sources and builds the plan; the mechanic decides.
 
 ```mermaid
 flowchart TB
-    BTN(["SYNTHESIZE ALL EVIDENCE & BUILD VERDICT"]) --> NOTES["Your edits to YOUR NOTES FROM CHAT<br/>are saved first (your version wins)"]
+    CASE(["The whole case<br/>codes, live data judged, symptoms,<br/>notes, saved debate / wildcard"]) --> EV["Evidence, each with a short source id<br/>manual tree and pages · baked card ·<br/>owner threads and owner tests ·<br/>same fault on other makes (/wide)"]
+    EV --> RANK{{"Model ranks the suspects<br/>in its own likelihood order,<br/>citing ids, with tests to verify each"}}
+    RANK --> CHECK["Python, per line: is the cited id, page<br/>or count one the deck gave out?<br/>colour by kind (manual, owner, card,<br/>other makes) or flag as made up"]
+    CHECK --> COV["Coverage check: which codes and<br/>symptoms each suspect explains"]
+    COV --> TABS["One tab per suspect<br/>(Python never reorders them)"]
+    TABS --> YOU(["Mechanic tests, ticks confirmed /<br/>ruled out / not tested, types results"])
+    YOU -- "RE-RANK WITH WHAT I MEASURED<br/>or NONE OF THESE" --> RANK
+    YOU -- "SUBMIT CONFIRMED" --> PLAN["Repair Plan, almost all Python<br/>tools, parts, specs, labor time,<br/>the manual's procedure as printed<br/>(pick from up to 3), with pictures"]
+    PLAN --> PACK["Job packet for the Office app<br/>+ optional customer explanation (model)<br/>+ repair pack (HTML)"]
+    PLAN --> REC[("records/&lt;VIN&gt;.db")]
+```
+
+## 6. The older one-shot Final Diagnosis
+
+Still on the Repair Plan screen as MODEL VERDICT (the old way), with THINK HARDER.
+
+```mermaid
+flowchart TB
+    BTN(["MODEL VERDICT (the old way)"]) --> NOTES["Your edits to YOUR NOTES FROM CHAT<br/>are saved first (your version wins)"]
     NOTES --> CASE["The whole case<br/>vehicle · codes · live data judged against the manual ·<br/>test-drive log · symptoms · what's ruled out ·<br/>earlier visits + same readings then vs now ·<br/>saved debate · saved wildcard (long shots) ·<br/>chart readings · maintenance picked for today · chat notes"]
     CASE --> LOOK["Look up evidence for the case<br/>(bigger budget on the PC than the deck)<br/>1 manual diagnostic tree per code<br/>2 baked card causes<br/>3 best other manual page<br/>4 owner threads last, labelled 'ideas only'"]
     LOOK --> PROMPT["Prompt: case + evidence + rules<br/>· up to 5 issues on the PC, 3 on the deck<br/>· likeliest and cheapest to confirm first, say why<br/>· every idea in your notes gets its own issue, for and against<br/>· a part you already replaced is never issue 1<br/>· quote real numbers; never write part numbers or prices"]
@@ -217,7 +240,7 @@ flowchart TB
     SAVE --> REC[("records/&lt;VIN&gt;.db<br/>visit filed with the verdict")]
 ```
 
-## 6. Card baking: one sourced card per trouble code
+## 7. Card baking: one sourced card per trouble code
 
 Done once per car model on the PC (about 6 hours per model on an RTX 3070), so the deck only has to look the
 card up. Two jobs: pull confirmed fixes out of forum threads, then write and check one card per code.
@@ -246,7 +269,7 @@ flowchart TB
     end
 
     ADD --> CARD[("dtc_card in kb/&lt;make&gt;.db<br/>+ keyword index + vectors")]
-    CARD --> USE["Shown second, after the manual's own tree,<br/>marked 'secondary to the manual'"]
+    CARD --> USE["Given to the model next to the manual's own tree;<br/>specs on it come from the manual tables"]
 ```
 
 ### What Python does vs. what the model does
@@ -255,7 +278,8 @@ flowchart TB
 |---|---|
 | Decodes the cable's raw bytes into readings | Explains what the evidence means together |
 | Works out the operating condition and judges each reading against the manual's range | Weighs your theory: what fits, what doesn't, quickest test |
-| Answers diagnostic-tree steps that only ask which codes are set | Orders the likely causes and the next test |
-| Finds the pages (keywords + embeddings) and puts the manual first | Writes the repair steps from the retrieved procedure |
+| Answers diagnostic-tree steps that only ask which codes are set | Names the tests that would confirm or rule out each suspect |
+| Finds the pages (keywords + embeddings) | Ranks the suspects, in its own order, from all the evidence |
+| Checks every source id, page and count the model cites, and colours it by kind | Writes the repair steps from the retrieved procedure |
 | Looks up specs, torques and part numbers | Cites the page for every step and number |
 | Compares today's readings with earlier visits | |

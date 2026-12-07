@@ -1,80 +1,119 @@
-# Domain Fine-Tuning Benchmark Results (v1 Multi-Make Holdout)
+# Fine-tuning results, v1 (multi-make holdout)
 
-Blind evaluation of domain-tuned offline diagnostic models against the un-tuned stock base model on held-out multi-make diagnostic cases (`35` total cases across `21` makes: `18` Final Diagnosis Verdicts, `7` Ruled-Out Traps, and `10` Brainstorm Chats; zero training overlap).
+These are the first results from the fine-tuning pipeline in [FINETUNING_PIPELINE.md](FINETUNING_PIPELINE.md). A stock
+Qwen3-4B was compared with two fine-tuned versions of it on 35 held-out cases from 21 makes: 18 Final Diagnosis
+cases, 7 "ruled-out trap" cases and 10 Brainstorm chats. None of the held-out cars were in the training data.
 
-![A / B / C Executive Scorecard](benchmarks/benchmark_abc_scorecard.png)
+Read the limits at the end before the numbers. The short version: the fine-tuned models clearly follow the app's
+grounding rules better, but the main score is the same check the training data was filtered by, and I'm the only
+person who has graded any of it.
 
-## 1. Contenders Evaluated
+![Scorecard for models A, B and C](benchmarks/benchmark_abc_scorecard.png)
 
-| Label | Model & Training Regime | Hardware & Time | Precision / LoRA Rank |
+## What was compared
+
+| Label | Model | Where it was trained | Training |
 |---|---|---|---|
-| **A — Pure Stock Base** | `Qwen/Qwen3-4B-Instruct-2507` (un-tuned) | Baseline | Stock weights |
-| **B — Local 8 GB GPU QLoRA** | `Qwen3-4B-Diag` (v1 SFT + DPO) | RTX 3070 8 GB (`120.9 min`: 78.6m SFT + 42.3m DPO) | 4-bit NF4 QLoRA (`r=32` SFT / `r=16` DPO) |
-| **C — Colab A100 Full-BF16** | `Qwen3-4B-Diag-BF16` (v1 SFT + DPO) | Colab A100-80GB (`33.8 min`: 24.7m SFT + 8.6m DPO) | Full BF16 (`r=64` SFT / `r=32` DPO) |
-| **D — Colab A100 9B (Training Curve)** | `Qwen3.5-9B-Diag-BF16` (v1 SFT + DPO) | Colab A100-80GB (`46.1 min`: 33.7m SFT + 11.2m DPO) | Full BF16 (`r=64` SFT / `r=32` DPO) |
+| A | `Qwen/Qwen3-4B-Instruct-2507`, stock | not trained | none |
+| B | `Qwen3-4B-Diag`, v1 SFT + DPO | RTX 3070 8 GB, about 121 min (79 SFT + 42 DPO) | 4-bit QLoRA, rank 32 SFT / 16 DPO |
+| C | `Qwen3-4B-Diag-BF16`, v1 SFT + DPO | Colab A100 80 GB, about 34 min (25 SFT + 9 DPO) | BF16 LoRA, rank 64 SFT / 32 DPO |
+| D | `Qwen3.5-9B-Diag-BF16`, v1 SFT + DPO | Colab A100 80 GB, about 46 min (34 SFT + 11 DPO) | BF16 LoRA, rank 64 SFT / 32 DPO; training curve only, not scored |
 
-All evaluated contenders (`A`, `B`, `C`) were inferred identically in 4-bit NF4 (`do_sample=False`, `enable_thinking=False`) to mirror 4-bit edge NPU deployment.
+A, B and C were all run the same way for scoring: 4-bit NF4, greedy decoding, thinking off. The training set was
+about 1,000 examples.
 
----
+## Rule checks
 
-## 2. Deterministic Grounding & Format Gates + Full-Prompt Blind Judges
+Each answer was run through the app's own checks: `faithfulness.check` (numbers and specs must appear in the
+evidence), `answer_check`, the expected format, and a length limit. An answer passes only if it clears all of them.
 
-![Blind Multi-Make Diagnostic Benchmark](benchmarks/benchmark_abc_gates_and_judge.png)
+![Rule checks and judge results](benchmarks/benchmark_abc_gates_and_judge.png)
 
-### Deterministic Gate Breakdown (`faithfulness.check` + `answer_check` + exact format + conciseness)
+| Model | All 35 | Diagnosis + traps (25) | Diagnosis (18) | Traps (7) | Chat (10) | Avg words, deep answers | Why answers failed |
+|---|---|---|---|---|---|---|---|
+| A: stock | 18 (51%) | 10 (40%) | 7 (39%) | 3 (43%) | 8 (80%) | 231 | faithfulness 17 |
+| B: 3070 QLoRA | 32 (91%) | 22 (88%) | 17 (94%) | 5 (71%) | 10 (100%) | 404 | faithfulness 3 |
+| C: A100 BF16 | 30 (86%) | 20 (80%) | 14 (78%) | 6 (86%) | 10 (100%) | 358 | faithfulness 4, missing field 1 |
 
-| Model | Overall Strict Pass | Deep (Verdict + Trap) | Final Diagnosis (18) | Ruled-Out Traps (7) | Brainstorm Chat (10) | Avg Deep Words | Failure Reasons |
-|---|---:|---:|---:|---:|---:|---:|---|
-| **A: Pure Stock Base (`Qwen3-4B`)** | **18/35 (51.4%)** | 10/25 (40.0%) | 7/18 (38.9%) | 3/7 (42.9%) | 8/10 (80.0%) | 231 | `faithfulness(17)` |
-| **B: Local RTX 3070 QLoRA (`r=32`)** | **32/35 (91.4%)** | 22/25 (88.0%) | **17/18 (94.4%)** | 5/7 (71.4%) | **10/10 (100%)** | 404 | `faithfulness(3)` |
-| **C: Colab A100 Full-BF16 (`r=64`)** | **30/35 (85.7%)** | 20/25 (80.0%) | 14/18 (77.8%) | **6/7 (85.7%)** | **10/10 (100%)** | 358 | `faithfulness(4), missing_field(1)` |
+The stock model wrote numbers that weren't in the evidence (pressures, resistances, temperatures) in 17 of 35
+answers. The fine-tuned models did it in 3 (B) and 4 (C).
 
-- **82% reduction in hallucinated specifications:** Stock `Qwen3-4B` invented ungrounded numbers (`100 psi`, `48-55 psi`, `10-15 ohms`, `0.5-1.5 Ω`, `100°F`) on **17/35 (48.6%)** of holdout cases. Fine-tuning cut grounding violations to **3/35** (`B`) and **4/35** (`C`), while pushing Brainstorm Chat compliance to **10/10 (100%)** on both fine-tuned runs.
+## Blind pairwise judges
 
-### Full-Prompt Dual Blind Pairwise Judges (8,192-Token Un-Truncated Context, Coin-Flip Shuffled)
+Each pair of answers was shown to a judge model with the full prompt (8,192 tokens, nothing cut) in a random order.
 
-| Judge Model | Matchup | Left Wins | Right Wins | Ties |
-|---|---|---:|---:|---:|
-| `qwen3.6:35b-a3b-q4_K_M` (35B MoE) | **B (3070 QLoRA)** vs **A (Stock Base)** | **21** | 14 | 0 |
-| `qwen3.6:35b-a3b-q4_K_M` (35B MoE) | **C (A100 BF16)** vs **A (Stock Base)** | **25** | 10 | 0 |
-| `qwen3.6:35b-a3b-q4_K_M` (35B MoE) | **B (3070 QLoRA)** vs **C (A100 BF16)** | **26** | 9 | 0 |
-| `gemma4:12b` (Independent Non-Qwen) | **B (3070 QLoRA)** vs **C (A100 BF16)** | **10** | 7 | 18 |
+| Judge | Matchup | Left wins | Right wins | Ties |
+|---|---|---|---|---|
+| `qwen3.6:35b-a3b-q4_K_M` | B vs A | 21 | 14 | 0 |
+| `qwen3.6:35b-a3b-q4_K_M` | C vs A | 25 | 10 | 0 |
+| `qwen3.6:35b-a3b-q4_K_M` | B vs C | 26 | 9 | 0 |
+| `gemma4:12b` | B vs C | 10 | 7 | 18 |
 
-> **Engineering insight (QLoRA `r=32` vs Full-BF16 `r=64` on 1,012 examples):** Both fine-tuned runs strongly outperformed the stock base model, yet **4-bit QLoRA (`r=32`) edged out Full-BF16 (`r=64`)** under 4-bit evaluation (`32/35` vs `30/35` strict pass, `26-9` on the 35B judge, `10-7` on Gemma 4 12B). Two effects explain this:
-> 1. **Quantization-aware adaptation:** QLoRA adapts directly through 4-bit quantized weights, reducing post-training quantization mismatch when inferred in 4-bit.
-> 2. **Adapter capacity vs corpus size:** Doubling LoRA rank (`r=64`) in full BF16 on ~1,000 examples pushed training loss lower (`0.678` vs `0.766`) with slightly higher variance on long structured verdicts (`14/18` vs `17/18`), though `C` was stronger on Ruled-Out Traps (`6/7` vs `5/7`) and produced tighter Brainstorm answers. This directly informs the multi-stage v2 pipeline (larger corpus + Stage 0 CPT + conservative learning rate).
+The main judge is the same model that wrote the training answers (the default teacher in
+`finetune/build_diag_dataset.py`), so it may favour answers that sound like its own. Gemma, a different model family,
+only judged B against C.
 
----
+## QLoRA vs BF16
 
-## 3. Training Convergence Across Hardware & Scale
+Both fine-tunes beat the stock model. The 4-bit QLoRA run (B) scored a little better than the BF16 run (C) when both
+were run in 4-bit: 32 vs 30 on the rule checks, 26-9 with the Qwen judge and 10-7 with Gemma. C did better on the trap
+cases (6 vs 5 of 7) and gave shorter chat answers. Two possible reasons, neither tested on its own:
 
-![Domain Fine-Tuning Convergence](benchmarks/benchmark_training_curves.png)
+- QLoRA trains through the 4-bit weights, so it loses less when the model is later run in 4-bit.
+- Rank 64 on about 1,000 examples may be more capacity than the data supports. C's training loss went lower (0.678 vs
+  0.766) but its long diagnosis answers were less consistent (14 vs 17 of 18).
 
-- **`Qwen3.5-9B-Diag-BF16` convergence:** Starting from step 10, `Qwen3.5-9B` was already at **`0.776`** SFT loss (where 4B finished after 2 full epochs) and converged cleanly to **`0.472`** minimum SFT loss (`0.479` at step 120) and **`0.0002`** DPO loss in **`46.1 min`** total on A100-80GB.
-- **Colab Drive FUSE flush fix:** During the initial A100 run, calling `runtime.unassign()` immediately after `shutil.copytree()` terminated the VM before Google Drive's asynchronous FUSE cache flushed the 18 GB `Qwen3.5-9B` safetensors shards (leaving only `config.json` and `train_meta.json` on Drive). All Colab notebooks (`colab/cyberdeck_colab_multistage_finetune.ipynb` and `colab/cyberdeck_colab_export_rkllm.ipynb`) now call `drive.flush_and_unmount()` before `runtime.unassign()` and verify `> 100 MB` shard sizes before skipping checkpoints.
+This is why the v2 pipeline adds more data, Stage 0 pretraining and a lower learning rate.
 
----
+## Training curves
 
-## 4. Simulated Rockchip NPU Latency (1-Shot `-Diag` vs Stock 3-Pass)
+![Training loss curves](benchmarks/benchmark_training_curves.png)
 
-Using exact Qwen3 tokenizer counts on the final holdout question of each category, comparing the two validated Rockchip deployment profiles (`RK3588 W8A8_G128`: `~4.6–4.8 GB`, `38 tok/s` prefill / `6.8 tok/s` decode; and `RK3576 W4A16_G128` [4-bit NPU]: `~2.5 GB`, `52 tok/s` prefill / `12.5 tok/s` decode — note live `rkllm-toolkit v1.3.1` verification confirmed `w4a16_g128` is supported on `RK3576`/`RK3562`, while `RK3588` supports `w8a8`/`w8a8_g128`/`w8a8_g256`/`w8a8_g512`):
+- The 9B model started where the 4B finished: 0.776 SFT loss at step 10. It got down to 0.472 SFT loss, and the DPO
+  loss went to 0.0002, in 46 minutes on an A100. A DPO loss that close to zero usually means the pairs were easy to
+  tell apart, not that the model is done learning.
+- A Colab problem found on the way: shutting the runtime down right after copying to Google Drive ended the VM
+  before Drive finished writing, which left the 18 GB 9B checkpoint missing all its weight files. The notebooks now
+  call `drive.flush_and_unmount()` before `runtime.unassign()` and check that the weight files are over 100 MB.
 
-![Simulated Orange Pi 5 RK3588 NPU Latency](benchmarks/benchmark_op5_npu_speed.png)
+## Estimated deck speed (simulated, not measured)
 
-| Model | Final Brainstorm Chat (1-Shot) | Final Deep Verdict (Stock 3-Pass vs Diag 1-Shot) |
-|---|---:|---:|
-| **A: Stock Base (`Qwen3-4B`)** | `192 tok` → `40.9s` (`RK3588 W8A8`) / `24.6s` (`RK3576 W4A16`) | `401 tok` (3-pass) → `127.2s` (`RK3588 W8A8`) / `77.0s` (`RK3576 W4A16`) |
-| **B: Local 3070 QLoRA (`r=32`)** | `149 tok` → `34.6s` (`RK3588 W8A8`) / `21.2s` (`RK3576 W4A16`) | `472 tok` (1-shot) → `83.3s` (`RK3588 W8A8`) / `47.9s` (`RK3576 W4A16`) |
-| **C: Colab A100 BF16 (`r=64`)** | `102 tok` → `27.7s` (`RK3588 W8A8`) / `17.4s` (`RK3576 W4A16`) | `462 tok` (1-shot) → `81.8s` (`RK3588 W8A8`) / `47.1s` (`RK3576 W4A16`) |
+These times were not measured on a board. They are token counts from the Qwen3 tokenizer on the last held-out
+question of each kind, multiplied by assumed NPU speeds: 38 tokens/s prefill and 6.8 tokens/s output for an RK3588
+`w8a8_g128` 4B model, and 52 / 12.5 for an RK3576 `w4a16_g128` model. I don't own an RK3576, and the RK3588 rates
+still have to be checked against a real run on the deck.
 
-Eliminating stock multi-step `verdict_steps` with fine-tuned **1-shot `-Diag` verdicts** cuts `RK3588 W8A8` end-to-end verdict wait time from **`127.2s` → `81.8s–83.3s`** on `RK3588` (and `77.0s → 47.1s–47.9s` on `RK3576 W4A16_G128`) alongside a **+40 percentage-point jump** in strict grounding pass rate.
+![Simulated NPU time per answer](benchmarks/benchmark_op5_npu_speed.png)
 
----
+| Model | Last chat answer | Last diagnosis (stock: 3 passes, fine-tuned: 1) |
+|---|---|---|
+| A: stock | 192 tokens, about 41 s RK3588 / 25 s RK3576 | 401 tokens over 3 passes, about 127 s / 77 s |
+| B: 3070 QLoRA | 149 tokens, about 35 s / 21 s | 472 tokens in 1 pass, about 83 s / 48 s |
+| C: A100 BF16 | 102 tokens, about 28 s / 17 s | 462 tokens in 1 pass, about 82 s / 47 s |
 
-## 5. Batch RKLLM v1.3.1 Conversion on Colab
+The saving comes from the fine-tuned models answering Final Diagnosis in one pass, where the stock model needs the
+three-step `verdict_steps` flow.
 
-To convert merged Hugging Face checkpoints into Orange Pi 5 `.rkllm` binaries without hitting slow CPU calibration on desktop hardware, use [colab/cyberdeck_colab_export_rkllm.ipynb](../colab/cyberdeck_colab_export_rkllm.ipynb):
+## Limits
 
-- Creates an isolated **Python 3.11** environment via `uv` (bridging Colab's Python 3.13 kernel to Rockchip's `cp311` wheel).
-- Installs the exact **`rkllm-toolkit==1.3.1`** (`release-v1.3.1`) wheel matching the deck's `librkllmrt.so`.
-- Targets `RK3588` **`W8A8_G128`** / **`W8A8`** (`normal`) by default (with `TARGET_PLATFORM = 'RK3576'` available for `W4A16_G128` + `grq`), renders 32 domain calibration prompts through each model's own ChatML template, uses `device="cuda"` on Colab GPUs (or `float32` on High-RAM CPU with >=58 GB RAM for 9B), and calls `drive.flush_and_unmount()` before shutdown.
+- The rule checks that score the models are the same checks used to filter the training data and pick the DPO
+  pairs. Part of the jump from 51% to 91% is the model learning to pass those checks, which is not the same as
+  diagnosing better.
+- 35 cases is small. A difference of two or three cases is noise.
+- None of these scores check whether the diagnosis was right. The rule checks look at grounding and format, and the
+  judges compare two answers with each other, not with the fix that actually worked.
+- One human grader (me), and the main judge model is also the teacher.
+- What would make this stronger: a second, blind grader; scoring on owner-confirmed fixes (fix rank, as in
+  [BENCHMARK_QWEN4.md](BENCHMARK_QWEN4.md)) rather than the rule checks, keeping in mind that an owner's reported
+  fix is noisy too (owners sometimes credit the last part they changed); and timing a fine-tuned model on the deck.
+
+## Converting checkpoints in Colab
+
+[colab/cyberdeck_colab_export_rkllm.ipynb](../colab/cyberdeck_colab_export_rkllm.ipynb) turns merged Hugging Face
+checkpoints into `.rkllm` files without slow CPU calibration on a desktop:
+
+- It sets up a Python 3.11 environment with `uv`, since Rockchip's wheel is built for 3.11 and Colab runs 3.13.
+- It installs `rkllm-toolkit` 1.3.1, the version that matches the deck's `librkllmrt.so`.
+- It targets the RK3588 with `w8a8_g128` or `w8a8` by default (`TARGET_PLATFORM = 'RK3576'` switches to
+  `w4a16_g128`), calibrates with 32 prompts rendered through the model's chat template, runs on the Colab GPU (or on a
+  high-RAM CPU runtime with at least 58 GB for the 9B), and calls `drive.flush_and_unmount()` before shutting down.
