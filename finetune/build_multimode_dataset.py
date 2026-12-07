@@ -605,7 +605,9 @@ _SUSPECTS_TEACHER_SYS = (
     "from CASE; ensure active DTCs in CASE are covered across the suspects), EVIDENCE:, AGAINST:, TESTS:, REPAIR:, "
     "PARTS:. Every EVIDENCE and TESTS line MUST end with an exact tag from the prompt ([M1], [O1], [W1], [C1], "
     "(case: ...), or (general practice, not in manual)). No markdown '#', no '**', no percentage odds. "
-    "Keep total output strictly under 650 words (1-2 concise sentences per field; max 2-3 short lines under EVIDENCE and TESTS).]"
+    "Keep total output strictly under 650 words (1-2 concise sentences per field; max 2-3 short lines under EVIDENCE and TESTS). "
+    "Always use exact '=== SUSPECT N: <cause> ===' headers with all 5 required fields WHY:, EXPLAINS:, EVIDENCE:, TESTS:, REPAIR:. "
+    "Write RPM as 'RPM 750' matching CASE/TEST DRIVE LOG (never '750 rpm') and quote numbers and 'X to Y' ranges verbatim without converting 'X to Y' into 'X-Y'.]"
 )
 _DEBATE_TEACHER_SYS = (
     P.DEEP_SYSTEM
@@ -1459,7 +1461,7 @@ def build_testdrive_telemetry_pack(teacher, rng, target_suspects=60, target_deep
         combos = combos[:max_combos]
     td_sys_deep = (
         P.DEEP_SYSTEM
-        + "\n[FORMATTING & NUMBER RULE: Use exact plain-text headers without markdown '#' or '**' (use 'IDEA: ...', 'FOR:', 'AGAINST:', 'COST:', 'WHAT SETTLES IT:' or 'SUMMARY:', '=== ISSUE 1: ... ==='). Quote numbers and 'X to Y' ranges verbatim from CASE/TEST DRIVE LOG without converting 'X to Y' into 'X-Y'. Keep DEBATE answers strictly under 440 words and VERDICT answers strictly under 600 words (concise, punchy lines).]"
+        + "\n[FORMATTING & NUMBER RULE: Use exact plain-text headers without markdown '#' or '**' (use 'IDEA: ...', 'FOR:', 'AGAINST:', 'COST:', 'WHAT SETTLES IT:' or 'SUMMARY:', '=== ISSUE 1: ... ==='). Quote numbers and 'X to Y' ranges verbatim from CASE/TEST DRIVE LOG without converting 'X to Y' into 'X-Y'. Keep DEBATE answers strictly under 440 words and VERDICT answers strictly under 600 words (concise, punchy lines). Write RPM as 'RPM 750' matching CASE/TEST DRIVE LOG (never '750 rpm').]"
     )
     td_sys_fast = P.FAST_SYSTEM + _CHAT_HINT
 
@@ -1511,7 +1513,7 @@ def build_testdrive_telemetry_pack(teacher, rng, target_suspects=60, target_deep
             td_sus_ctx = W.neutral_headers("\n\n".join(x for x in (kb_ctx, td_ot) if x))
             p_ts, refs_ts = W.suspects_prompt("", case_text, td_sus_ctx, most=3)
             if len(p_ts) <= 10500:
-                ans_ts = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_ts}], temperature=0.05, num_predict=1250, num_ctx=4096)
+                ans_ts = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_ts}], temperature=0.05, num_predict=1450, num_ctx=4096)
                 ok_ts, why_ts = validate_suspects(ans_ts, p_ts, refs_ts, max_words=820)
                 if ok_ts and len(p_ts) + len(ans_ts) <= 13500:
                     deep_out.append({
@@ -1685,7 +1687,8 @@ def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_
 
         if n_br < target_brief and wide and not dc:
             p_br = W.brief_prompt(case_no_wide, wide)
-            ans_br = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_br}], temperature=0.3, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
+            brief_sys = P.FAST_SYSTEM + "\n[FORMATTING RULE: Keep strictly under 210 words (4-7 plain sentences, zero bullets, headings, or '$' prices). Quote numbers verbatim.]"
+            ans_br = bdd.ollama_chat(teacher, brief_sys, [{"role": "user", "content": p_br}], temperature=0.3, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
             if validate_brief(ans_br, p_br)[0]:
                 fast_out.append({
                     "source": "field_brief", "make": make_slug,
@@ -1698,7 +1701,7 @@ def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_
             p_sus, refs_sus = W.suspects_prompt(top, case_full, ctx, most=3)
             if len(p_sus) > 10500:
                 continue
-            ans_s = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_sus}], temperature=0.05, num_predict=1250, num_ctx=4096)
+            ans_s = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_sus}], temperature=0.05, num_predict=1450, num_ctx=4096)
             ok_s, _ = validate_suspects(ans_s, p_sus, refs_sus, max_words=820, skip_dtc_cov=bool(dc))
             if ok_s and len(p_sus) + len(ans_s) <= 13500:
                 if n_sus < target_sus:
@@ -1741,7 +1744,7 @@ def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_
                     res_txt = W.results_text(res_list)
                     p_rr, refs_rr = W.suspects_prompt("", case_full, ctx, most=3, results=res_txt, none_of=use_none_of)
                     if len(p_rr) <= 11000:
-                        ans_rr = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_rr}], temperature=0.05, num_predict=1250, num_ctx=4096)
+                        ans_rr = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_rr}], temperature=0.05, num_predict=1450, num_ctx=4096)
                         if validate_suspects(ans_rr, p_rr, refs_rr, expect_ruled_out=ro_names, max_words=820)[0] and len(p_rr) + len(ans_rr) <= 13800:
                             deep_out.append({
                                 "source": "suspects_rerank", "make": make_slug,
