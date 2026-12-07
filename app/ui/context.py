@@ -474,8 +474,8 @@ def ctx_factor():
 
 CHART_READS_MAX = 6000
 SCREENS = (("intake", "1. INTAKE && SCAN"), ("maint", "2. MAINTENANCE"), ("chat", "3. BRAINSTORM / CHAT"),
-           ("verdict", "4. FINAL DIAGNOSIS"), ("sop", "5. REPAIR GUIDE (SOP)"), ("parts", "6. PARTS"),
-           ("tests", "7. TESTS"))
+           ("suspects", "4. SUSPECTS"), ("verdict", "5. REPAIR PLAN"), ("sop", "6. REPAIR GUIDE (SOP)"),
+           ("parts", "7. PARTS"), ("tests", "8. TESTS"))
 PAGE = {name: i for i, (name, _) in enumerate(SCREENS)}
 DRIVE_KEY = {"key": lambda: "drive_log_short"}
 

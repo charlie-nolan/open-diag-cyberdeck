@@ -17,7 +17,8 @@ import sqlite3
 import threading
 import time
 
-DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "records")
+DIR = os.environ.get("CYBERDECK_RECORDS_DIR") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "records")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS car (k TEXT PRIMARY KEY, v TEXT);   -- key, vin, year, make, model, engine, trans,
                                                                 -- customer, first_seen, last_seen

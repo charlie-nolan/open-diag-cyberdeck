@@ -211,24 +211,53 @@ class ChatScreen:
         self._lookup(q_text, 5000, go, scraped=True, verified_only=True, dtcs=active_dtcs)
 
     def act_wide(self):
-        """/wide: one cross-make pass (app/cross_make.py), shown here and kept with the case (wide_evidence), so chat,
-        /debate, /wildcard and Final Diagnosis reason from it (wide, then narrow) without running it again."""
+        """/wide: run the cross-make pass again by hand (it also runs by itself when the case is saved)."""
         active_dtcs, q_text = self.session.retrieval_query()
         if not (active_dtcs or q_text or self.session.get("telemetry")):
             self._say(self.txt_chat, "  /wide needs codes, symptoms or live data in the case first.", T.AMBER)
             return
-        self._say(self.txt_chat, "  [*] Looking across every make's owner reports...", T.MUTED)
-        w = WideWorker(self.retriever, active_dtcs, q_text, self.session.get("telemetry") or "")
+        self._wide_start(auto=False)
+
+    def _wide_start(self, auto):
+        """One cross-make pass (app/cross_make.py) off the UI thread. Its scan shows here live, make by make; the
+        result is kept with the case (wide_evidence), so chat, /debate, /wildcard, Suspects and the repair plan reason
+        from it (wide, then narrow). Then, when the model is free, a short field brief is streamed from it."""
+        active_dtcs, q_text = self.session.retrieval_query()
+        gen = self._wide_gen = getattr(self, "_wide_gen", 0) + 1
+        self._say(self.txt_chat, ("  [*] Case saved: looking" if auto else "  [*] Looking")
+                  + " across every make's owner reports for the same code meaning / symptoms...", T.MUTED)
+        w = WideWorker(self.retriever, active_dtcs, q_text, self.session.get("telemetry") or "",
+                       compact=not (self.mgr.home and not self.mgr.pc_why))
+        self.wide_workers = [x for x in getattr(self, "wide_workers", []) if x.isRunning()] + [w]
         self.wide_worker = w
+        scan = []
+
+        def progress(make, n):
+            if gen == self._wide_gen:
+                scan.append(n)
+                self._say(self.txt_chat, f"      {make}: {n} matching thread{'s' * (n != 1)}", T.MUTED)
 
         def done(text):
+            if gen != self._wide_gen:
+                return
             if not text:
                 self._say(self.txt_chat, "  no owner-confirmed fixes found across makes for this case", T.AMBER)
                 return
             self.session.set("wide_evidence", text)
-            self._say(self.txt_chat, text, T.TEXT, who="Across all cars")
-            self._say(self.txt_chat, "  [✓] kept with the case: chat, debate, wildcard and the verdict will use it "
-                      "(/wide clear removes it)", T.OK)
+            self.last_case = self.session.case_summary()
+            self._say(self.txt_chat, text, T.TEXT, who=f"Across all cars ({sum(scan)} threads, {len(scan)} makes)")
+            self._say(self.txt_chat, "  [✓] kept with the case: chat, debate, wildcard, Suspects and the repair plan "
+                      "use it (/wide clear removes it)", T.OK)
+            if hasattr(self, "_suspects_wide_ready"):
+                self._suspects_wide_ready()
+            if CFG.get("auto_wide_brief", True) and not (self.worker is not None and self.worker.isRunning()) \
+                    and not any(x.isRunning() for x in getattr(self, "lookups", [])):
+                import workflow
+                self._say(self.txt_chat, "", T.FOREST_TEXT, who="Field brief (it stops the moment you ask something)")
+                self._run("fast", workflow.brief_prompt(self.session.case_summary(exclude=("wide_evidence",)), text),
+                          self.txt_chat, lambda t: None, max_new_tokens=420)
+                self._brief_worker = self.worker
+        w.progress.connect(progress)
         w.result.connect(done)
         w.start()
 

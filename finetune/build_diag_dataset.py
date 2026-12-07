@@ -96,29 +96,108 @@ CHAT_FOLLOWUPS = [
 ]
 
 
-def ollama_chat(model, system, messages, temperature=0.2, num_predict=700, num_ctx=4096, url="http://127.0.0.1:11434"):
+TEACHER_API = "ollama"
+TEACHER_URL = "http://127.0.0.1:11434"
+TEACHER_THINK_BUDGET = 0
+_CACHED_MODEL_ID = {}
+
+
+def configure_teacher(api="ollama", url=None, think_budget=0):
+    global TEACHER_API, TEACHER_URL, TEACHER_THINK_BUDGET
+    TEACHER_API = (api or "ollama").strip().lower()
+    if url:
+        TEACHER_URL = url.rstrip("/")
+    elif TEACHER_API == "openai":
+        TEACHER_URL = "http://127.0.0.1:8080/v1"
+    else:
+        TEACHER_URL = "http://127.0.0.1:11434"
+    TEACHER_THINK_BUDGET = int(think_budget or 0)
+
+
+def _resolve_openai_model(base_url, model):
+    if model and model not in ("auto", "qwen4"):
+        return model
+    if base_url in _CACHED_MODEL_ID:
+        return _CACHED_MODEL_ID[base_url]
+    try:
+        with urllib.request.urlopen(f"{base_url}/models", timeout=10) as resp:
+            d = json.loads(resp.read())
+        mid = (d.get("data") or [{}])[0].get("id") or model
+        if mid:
+            _CACHED_MODEL_ID[base_url] = mid
+            return mid
+    except Exception:
+        pass
+    return model or "default"
+
+
+def _strip_think(text):
+    t = text or ""
+    if "</think>" in t:
+        t = re.sub(r"(?s)^.*?</think>\s*", "", t)
+    elif "<think>" in t:
+        t = ""
+    return t.strip()
+
+
+def ollama_chat(model, system, messages, temperature=0.2, num_predict=700, num_ctx=4096,
+                url=None, api=None, think_budget=None):
+    use_api = (api or TEACHER_API).strip().lower()
+    use_url = (url or TEACHER_URL).rstrip("/")
+    if use_url.endswith("/v1"):
+        use_api = "openai"
+    tb = TEACHER_THINK_BUDGET if think_budget is None else int(think_budget)
     full_msgs = [{"role": "system", "content": system}] + messages
-    payload = {
-        "model": model,
-        "stream": False,
-        "think": False,
-        "options": {"temperature": temperature, "num_predict": num_predict, "num_ctx": num_ctx},
-        "messages": full_msgs,
-    }
+
+    if use_api == "openai":
+        base_url = use_url if use_url.endswith("/v1") else f"{use_url}/v1"
+        mid = _resolve_openai_model(base_url, model)
+        payload = {"model": mid, "messages": full_msgs, "stream": False}
+        if tb > 0:
+            payload.update({
+                "temperature": 1.0,
+                "top_p": 0.95,
+                "top_k": 20,
+                "min_p": 0.0,
+                "presence_penalty": 0.0,
+                "max_tokens": int(num_predict) + tb,
+                "reasoning_budget_tokens": tb,
+                "chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "low"},
+            })
+        else:
+            payload.update({
+                "temperature": temperature,
+                "max_tokens": int(num_predict),
+                "chat_template_kwargs": {"enable_thinking": False},
+            })
+        endpoint = f"{base_url}/chat/completions"
+    else:
+        payload = {
+            "model": model,
+            "stream": False,
+            "think": False,
+            "options": {"temperature": temperature, "num_predict": num_predict, "num_ctx": num_ctx},
+            "messages": full_msgs,
+        }
+        endpoint = f"{use_url}/api/chat"
+
     raw_body = json.dumps(payload).encode("utf-8")
     for attempt in range(4):
         req = urllib.request.Request(
-            f"{url}/api/chat",
+            endpoint,
             data=raw_body,
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=300) as resp:
+            with urllib.request.urlopen(req, timeout=600) as resp:
                 d = json.loads(resp.read())
+            if use_api == "openai":
+                msg = (d.get("choices") or [{}])[0].get("message") or {}
+                return _strip_think(msg.get("content") or "")
             return (d.get("message") or {}).get("content") or ""
         except Exception as exc:
             wait = (attempt + 1) * 5
-            print(f"  [ollama retry {attempt+1}/4] {type(exc).__name__}: {exc} (sleep {wait}s)", flush=True)
+            print(f"  [{use_api} retry {attempt+1}/4] {type(exc).__name__}: {exc} (sleep {wait}s)", flush=True)
             time.sleep(wait)
     return ""
 
@@ -410,11 +489,15 @@ def main():
     ap = argparse.ArgumentParser(description="Distill multi-make faithfulness-verified SFT + DPO dataset")
     ap.add_argument("--out-dir", default="finetune/data")
     ap.add_argument("--teacher", default="qwen3.6:35b-a3b-q4_K_M")
+    ap.add_argument("--teacher-api", choices=("ollama", "openai"), default="ollama")
+    ap.add_argument("--teacher-url", default="")
+    ap.add_argument("--teacher-think-budget", type=int, default=0)
     ap.add_argument("--target-deep", type=int, default=750)
     ap.add_argument("--target-fast", type=int, default=450)
     ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2005 honda civic')")
     ap.add_argument("--seed", type=int, default=20261201)
     a = ap.parse_args()
+    configure_teacher(api=a.teacher_api, url=a.teacher_url or None, think_budget=a.teacher_think_budget)
 
     os.makedirs(a.out_dir, exist_ok=True)
     rng = random.Random(a.seed)
