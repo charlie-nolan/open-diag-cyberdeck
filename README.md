@@ -483,7 +483,8 @@ with its community layer and holds roughly 160,000 manual sections, 6,500 torque
 | `parts_sourcing/` | Part-number interchange, QR links, junkyard sync and quotes |
 | `tools/` | Full per-make builds, deck sync, CHARM picture server, RKLLM model export, status |
 | `kb/sources/` | Source loaders: NHTSA flat files + RomRaider (`diag_db.py`), Reddit (`reddit_scrape.py`, `pushshift_load.py`), CHARM LMDB reader (`charm_ingest.py`) |
-| `finetune/`, `colab/` | Optional deck-model fine-tuning (dataset builders, SFT + DPO, RKLLM export) and Colab notebooks for card baking, extraction and training ([docs](docs/FINETUNING_PIPELINE.md)) |
+| `finetune/`, `colab/` | Optional deck-model fine-tuning: dataset parity builders, SFT + DPO scripts, RKLLM export and Colab notebooks ([finetune/README.md](finetune/README.md), [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md)) |
+| `sim/` | Offline simulators & model evaluation harnesses: 52-make fleet simulator (`fleet_sim.py`), offscreen Qt app harness & blind grader (`run_sim.py`, `blind_grade.py`), UI scenario loader (`scenario.py`), and `diagent/` manual-led test harness ([sim/README.md](sim/README.md)) |
 | `docs/SINGLE_CAR_LAPTOP.md` | One car on any laptop: build one car's DB (`tools/build_car_db.sh`), pick a model backend, plug in a cable |
 | `docs/BUILD_GUIDE.md` | Step-by-step build: hardware, OS, models, databases, first scan |
 | `docs/DESIGN_HISTORY.md` | How the design evolved: origin, timeline, every idea's versions, dead ends, key decisions |
@@ -551,6 +552,9 @@ The suite covers the quote checks behind the community data, the telemetry zone 
 data, NHTSA layout checks, source hashes, OBD-II decoding against simulated adapters, verdict parsing and the
 parts tools. Tests that need a database you haven't built skip and say why. GitHub Actions runs it on every
 push (`.github/workflows/tests.yml`).
+
+- **Offline ECU / simulator harnesses ([`sim/README.md`](sim/README.md)):** [kb/tests/test_obd_all.py](kb/tests/test_obd_all.py) simulates ELM327 adapters over a `pty` (`ISO 9141`, `J1850 VPW`, `CAN` with Mode 06 and a second ECU), [kb/tests/test_obdb.py](kb/tests/test_obdb.py) simulates CAN OBDb Service `21`/`22` reads, [makes/tests/fake_vpw.py](makes/tests/fake_vpw.py) emulates an OBDLink EX (`STN2230`) on a GM J1850 VPW truck with Mode 22, [kb/tests/test_ssm_live.py](kb/tests/test_ssm_live.py) builds synthetic Subaru SSM2 capability replies from FreeSSM tables, and `sim/` provides [`sim/fleet_sim.py`](sim/fleet_sim.py), [`sim/run_sim.py`](sim/run_sim.py) + [`sim/blind_grade.py`](sim/blind_grade.py), [`sim/scenario.py`](sim/scenario.py), and [`sim/diagent/`](sim/diagent/README.md) for pre-build validation and post-training benchmarks.
+- **Fine-tuning & verification guide:** [finetune/README.md](finetune/README.md) documents all training datasets, deterministic runtime-parity injections (`procedures`, `telemetry_ref`, Mode 06, `past_readings`, `sanity_check`), Stage 2a stratified DPO, `logs/diag_feedback.jsonl`, and exact simulator/training verification commands.
 
 ## How this was built
 

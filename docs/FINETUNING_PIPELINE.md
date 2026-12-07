@@ -8,7 +8,7 @@ They follow the prompt's rules so literally that they stop reasoning past the ma
 is a deck model that reasons more freely across the evidence (the manual, the baked cards, owner fixes from many
 makes) while still citing a source for every spec, step and part number.
 
-This page covers two linked pieces of work:
+This page covers two linked pieces of work (with CLI commands, mode targets and offline emulator tests documented in [finetune/README.md](../finetune/README.md)):
 
 1. All runtime prompts moved into one file, `app/ui/prompts.py`, before any training, so the app and the training
    data use the same text.
@@ -32,17 +32,20 @@ all 11 places the app calls a model were checked first. Four problems came up:
 - Missing handoffs. Saved debate and wildcard notes were added to the case without telling Final Diagnosis how to
   weigh them, and Final Diagnosis assumed there was always a trouble code. Both are handled now.
 
-Both the app screens and `finetune/` import the prompts from `app/ui/prompts.py`, so training and use see the same
-text.
+Both the app screens and `finetune/` import prompts from `app/ui/prompts.py`, `app/workflow.py` and `app/common_issues.py`, so training and use see the same text.
 
 | Mode | Prompt builder | Model role | Notes |
 |---|---|---|---|
 | Intake summary | `intake_summary_prompt` | fast, temperature 0.1 | Three-line summary of a dictated note |
 | Quick question `/q` | `quick_question_prompt` | fast | No case attached |
-| Brainstorm / chat | `chat_prompt` | fast | Rules sent once per turn |
+| Common issues `/common` | `common_issues.PROMPT` | fast | Summarizes deterministic NHTSA complaints, recalls, TSBs and forum-fix counts in brackets |
+| Brainstorm / chat | `chat_prompt` | fast | Rules sent once per turn; wide-then-narrow when `[ACROSS ALL CARS]` is present |
+| Field brief | `workflow.brief_prompt` | fast | 4-7 sentence cross-make pattern + local case sanity check |
 | `/debate` | `debate_prompt` | deep | Weighs 2-3 causes and names the test that separates them, without picking a winner |
 | `/wildcard` | `wildcard_prompt` | deep, temperature 0.7 | Five unlikely but physically possible causes, each cited or marked "not in manual", checked by `app/wildcard_check.py` |
-| Final Diagnosis | `verdict_pass1_prompt`, `verdict_pass2_prompt` | deep, temperature 0 | Works with no codes; one pass for fine-tuned `-Diag` models, the step-by-step `app/verdict_steps.py` for stock models |
+| `4. SUSPECTS` & Re-rank | `workflow.suspects_prompt` | deep | Primary workflow: ranked causes with `FIRST CHECK`, `EXPLAINS`, `[M1]`/`[O1]`/`[W1]`/`[C1]` short-ID tags, `DATA CHECK` handling, plus ruled-out / `NONE OF THESE` / confirmed re-ranking |
+| Customer summary | `workflow.customer_prompt` | fast | Plain-language summary of confirmed shop findings without prices, IDs or specs |
+| Final Diagnosis (legacy) | `verdict_pass1_prompt`, `verdict_pass2_prompt` | deep, temperature 0 | Works with no codes; one pass for fine-tuned models, the step-by-step `app/verdict_steps.py` for stock models |
 | Repair procedure | `sop_prompt` | deep | Specs come only from the database; "see FSM" when there's none |
 
 ## 2. Which RKLLM formats fit which board
@@ -91,21 +94,19 @@ one in 15.)
 
 ### Stage 1: SFT over every mode
 
-`finetune/build_multimode_dataset.py` writes training examples for Final Diagnosis, chat, `/debate`, `/wildcard`,
-repair procedures, step mode, no-code cases and `/q`, all using the app's real prompts. A larger teacher model writes
-the answers (by default `qwen3.6:35b-a3b-q4_K_M` through Ollama, or any OpenAI-compatible server with
-`--teacher-api openai`). All modes are trained together in one shuffled pass, because training one mode after another
-made the model forget the earlier formats.
+`finetune/build_multimode_dataset.py` writes training examples for `4. SUSPECTS` (initial pass, re-rank, `NONE OF THESE`, confirmed multi-fault, `DATA CHECK` flagged-sensor cases, and test-drive Suspects), Brainstorm (including simulated mechanic turns, multi-turn test follow-ups, `Field brief`, `Customer summary`, `intake_summary`, and `/common`), `/debate`, `/wildcard`, SOP repair procedures, test-drive logs, YouTube transcripts, 27-make no-code cases, StackExchange diagnostics, and downsampled legacy `ISSUE 1` verdicts (all ruled-out traps, `NEEDS MORE DATA`, Pass-2 opinion checks, plus pre-2012 Pass-1 rows). New packs skew toward 1996-2012 vehicles to match CHARM/OBD-II/K-line coverage and weight `SUSPECTS` to roughly a third of Deep SFT instead of letting legacy `ISSUE 1` verdicts dominate.
 
-Every example has to pass `app/faithfulness.py`, `app/answer_check.py` or `app/wildcard_check.py` before it goes in.
+To eliminate train-vs-runtime drift, the builder calls the app's deterministic Python context engines directly:
+
+- `app/procedures.py` (`procedures.fetch()` + `procedures.render()`): follows `"refer to DTC X"`, answers scan code checks in Python, preserves the active landing step inside the 4K budget, and adds `[CODES TOGETHER]`.
+- `app/telemetry_ref.py`: injects per-car manual `OUT OF ZONE HIGH/LOW ... manual points to:` lines alongside `live_data.drive_summary()` time series.
+- `app/obd_all.py`, `app/car_records.py`, and `app/sanity_check.py`: injects decoded CAN `Mode 06` failures, longitudinal per-VIN earlier-visit comparisons, `DATA CHECK` sensor-physics flags, and mechanic chat notes.
+
+All modes are trained together in one shuffled pass, because training one mode after another made the model forget the earlier formats. A larger teacher model writes the answers (by default `qwen3.6:35b-a3b-q4_K_M` through Ollama, or any OpenAI-compatible server with `--teacher-api openai`). Every example has to pass `app/faithfulness.py`, `app/answer_check.py`, `app/wildcard_check.py`, or `app/workflow.py` (`EXPLAINS:` active-DTC coverage, ruled-out non-repeat, and short-ID tag resolution) before it goes in.
 
 ### Stage 2: DPO on the model's own mistakes
 
-After Stage 1, the new model answers a set of hard prompts. Answers that fail `faithfulness.check()` or
-`wildcard_check.check()` become the "rejected" side of a pair, and the teacher's checked answer for the same prompt is
-the "chosen" side (`colab/cyberdeck_colab_multistage_finetune.ipynb`, DPO beta 0.1). The first version collected its
-pairs from the stock model instead (`finetune/collect_onpolicy_dpo.py`). Those pairs go stale once Stage 1 has
-changed the model's habits, so the current pipeline collects them again from the model being trained.
+After Stage 1, the new model answers a **stratified 180-probe set** (`80` Suspects probes across deck/re-rank/test-drive plus Brainstorm, Debate, Wildcard, and short UI helpers). Answers that fail `faithfulness.check()`, `wildcard_check.check()`, `EXPLAINS:` active-DTC coverage, or `ALREADY TESTED` ruled-out compliance become the "rejected" side of a pair, and the teacher's checked answer for the same prompt is the "chosen" side (`colab/cyberdeck_colab_multistage_finetune.ipynb`, DPO beta 0.1). The first version collected its pairs from the stock model instead (`finetune/collect_onpolicy_dpo.py`), which go stale once Stage 1 has changed the model's habits.
 
 Two bugs in the Stage 2 cell were fixed on 2026-12-07, so the Stage 2 checkpoints trained before that date
 include both:
@@ -136,3 +137,11 @@ still needed.
 
 - Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md).
 - Converting checkpoints to `.rkllm` in Colab: [colab/cyberdeck_colab_export_rkllm.ipynb](../colab/cyberdeck_colab_export_rkllm.ipynb).
+
+## 6. Offline ECU emulators, simulators, tests and real-world feedback
+
+- **Full simulator & evaluation suite ([`sim/README.md`](../sim/README.md)):**
+  - **Pre-dataset 52-make fleet validation:** [`sim/fleet_sim.py`](../sim/fleet_sim.py) (`kb/tests/test_sim_fleet.py`) validates offline VIN decoding, `Retriever`, SAE J2012 structure, J1979/OBDb PID decoding, `telemetry_ref` zones, `sanity_check`, and FreeSSM tables across makes.
+  - **Post-training Qt & tool-loop evaluation:** [`sim/run_sim.py`](../sim/run_sim.py) runs headless offscreen Intake → Diagnosis benchmarks with [`sim/blind_grade.py`](../sim/blind_grade.py); [`sim/diagent_model_ab.py`](../sim/diagent_model_ab.py) A/B-tests local models in [`sim/diagent/`](../sim/diagent/README.md); [`sim/scenario.py`](../sim/scenario.py) loads 16 confirmed multi-make cases for UI walkthroughs.
+  - **Offline ECU / adapter emulators:** [`kb/tests/test_obd_all.py`](../kb/tests/test_obd_all.py) (`pty`-backed ELM327 + CAN/VPW/ISO-9141 + Mode 06 + multi-ECU), [`kb/tests/test_obdb.py`](../kb/tests/test_obdb.py) (PTY CAN OBDb Service `21`/`22`), [`makes/tests/fake_vpw.py`](../makes/tests/fake_vpw.py) (simulated OBDLink EX / `STN2230` on J1850 VPW with GM Mode `22`), and [`kb/tests/test_ssm_live.py`](../kb/tests/test_ssm_live.py) (synthetic Subaru SSM2 `0xBF` capability-bit frames).
+- **Shop feedback loop (`logs/diag_feedback.jsonl`):** Every confirm/rule-out/re-rank round in Screen 4 (`app/ui/screens/suspects.py`) logs the prompt, raw model output, ticks and `final_confirmed` fault via `workflow.log_feedback()` for future DPO/SFT refinement. Full training and verification commands live in [finetune/README.md](../finetune/README.md).

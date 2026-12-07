@@ -4,9 +4,13 @@ Every generic OBD-II value a car offers, through an ELM/STN adapter (OBDLink EX)
 The car's own supported-PID bitmaps (01 00, 20, 40 ... C0) decide what is asked, for any make. Replies from
 every ECU count (on CAN the transmission answers too); the engine's reply wins when two answer the same PID.
 Formulas: telemetry_ref.OBD01 (tested against python-obd) plus the multi-value PIDs below. A supported PID with no
-formula here is kept as raw hex, never given a guessed scaling. Read-only: only services 01 and 06 are ever sent.
+formula here is kept as raw hex, never given a guessed scaling. Read-only: only services 01 and 06 are ever sent,
+plus, on CAN cars whose make/model has OBDb definitions (read_obdb), services 21/22 reads with their header setup.
 """
+import json
 import os
+import re
+import sqlite3
 import time
 
 import telemetry_ref as T
@@ -44,7 +48,11 @@ def connect(port):
                 _save_protocol(conn.protocol_id())
             return conn, ""
         why = why or conn.status()
+        dead = conn.status() == obd.OBDStatus.NOT_CONNECTED
         conn.close()
+        if dead:
+            return None, ("the adapter isn't answering on its serial port: is it plugged into the car with the key on, "
+                          "and is no other app using it?")
         time.sleep(0.3)
     return None, why
 
@@ -75,12 +83,15 @@ def _keep(messages):
     return [(m.ecu, bytes(m.data)) for m in messages]
 
 
-def ask(conn, hexcmd):
-    """[(ecu, reply bytes)] for one service 01/06 request. Anything else is refused here."""
+def ask(conn, hexcmd, services=("01", "06")):
+    """[(ecu, reply bytes)] for one service 01/06 request (21/22 only from read_obdb). Anything else is refused here."""
+    if hexcmd[:2] not in services or not set(services) <= READ_SERVICES or not re.fullmatch(r"[0-9A-F]+", hexcmd):
+        raise ValueError(f"obd_all sends read services {'/'.join(sorted(READ_SERVICES))} only, not {hexcmd}")
     from obd import ECU, OBDCommand
-    if hexcmd[:2] not in ("01", "06"):
-        raise ValueError(f"obd_all sends services 01 and 06 only, not {hexcmd}")
     return conn.query(OBDCommand(f"X{hexcmd}", hexcmd, hexcmd.encode(), 0, _keep, ECU.ALL, False), force=True).value or []
+
+
+READ_SERVICES = {"01", "06", "21", "22"}
 
 
 def _reply(replies, pid, n=0):
@@ -262,3 +273,108 @@ def mode06(conn):
     for tid in sorted(tids):
         lines += [str(x) for x in send(b"06%02X" % tid)]
     return lines, [], "raw"
+
+
+AT_SETUP = re.compile(r"AT(SH[0-9A-F]{3}|SH[0-9A-F]{8}|CRA[0-9A-F]{3}|CRA[0-9A-F]{8}|CRA|ST[0-9A-F]{2}|"
+                      r"FCSH[0-9A-F]{3}|FCSD300000|FCSM[01])")
+CAN_IDS = ("6", "7", "8", "9")
+_ANSWERED = {}
+
+
+def _at(conn, cmd):
+    if not AT_SETUP.fullmatch(cmd):
+        raise ValueError(f"obd_all: AT command not allowed: {cmd}")
+    send = getattr(conn.interface, "_ELM327__send", None)
+    if send is None:
+        raise RuntimeError("adapter has no raw send")
+    return [str(x) for x in send(cmd.encode())]
+
+
+def _norm(s):
+    return re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
+
+
+def obdb_signals(car, db):
+    """{address: [(raw_id, name, fmt, unit, opts)]} the make DB's OBDb rows define for this car (make + model + year),
+    status 'defined' only. Model names are matched ignoring spaces and dashes, or as the start of the car's model."""
+    path = os.path.expanduser(db or "")
+    make, model, year = (car or {}).get("make"), (car or {}).get("model"), (car or {}).get("year")
+    if not (os.path.isfile(path) and make and model):
+        return {}
+    try:
+        c = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        rows = c.execute(
+            "SELECT DISTINCT c.model, m.raw_id, m.name, m.address, m.conversion, m.raw_unit, m.gate FROM telem_capability c "
+            "JOIN telem_source_map m ON m.source='obdb' AND m.raw_id=c.raw_id WHERE c.source='obdb' AND c.status='defined' "
+            "AND m.canonical=1 AND upper(c.make)=upper(?) AND (? IS NULL OR ((c.year_min IS NULL OR c.year_min<=?) "
+            "AND (c.year_max IS NULL OR ?<=c.year_max)))", (make, year, year, year)).fetchall()
+        c.close()
+    except sqlite3.Error:
+        return {}
+    want = _norm(model)
+    out = {}
+    for m, raw_id, name, addr, conv, unit, gate in rows:
+        n = _norm(m)
+        if not n or not (want == n or want.startswith(n)):
+            continue
+        import obdb_signals as S
+        fmt = S.load_fmt(conv)
+        if fmt is None:
+            continue
+        out.setdefault(addr, []).append((raw_id, name, fmt, unit, json.loads(gate or "{}")))
+    return out
+
+
+def read_obdb(conn, car, db, only_answered=False):
+    """OBDb maker values for this car, CAN only, read-only. Returns {'values': [(label, value, unit)], 'answered':
+    [raw_id], 'silent': [raw_id], 'skipped': why or ''}. Each request: header setup (ATSH / ATCRA / ATST / flow control),
+    one service 21 or 22 read, then the adapter is put back (ATSH7DF, ATCRA, flow control off). A value counts only when
+    the reply echoes the service and DID and the decoded value is inside the signal's stated range."""
+    import obdb_signals as S
+    out = {"values": [], "answered": [], "silent": [], "skipped": ""}
+    if conn.protocol_id() not in CAN_IDS:
+        out["skipped"] = "not a CAN car (K-line and J1850 have no OBDb definitions here)"
+        return out
+    sigs = obdb_signals(car, db)
+    if not sigs:
+        out["skipped"] = "no OBDb definitions for this make/model/year"
+        return out
+    ck = json.dumps([car.get(k) for k in ("vin", "make", "model", "year")])
+    if only_answered and ck in _ANSWERED:
+        sigs = {a: v for a, v in sigs.items() if a in _ANSWERED[ck]}
+    answered = set()
+    try:
+        for addr in sorted(sigs, key=lambda a: S.parse_address(a)[:2]):
+            hdr, rax, cmd = S.parse_address(addr)
+            opts = sigs[addr][0][4]
+            rh = S.reply_header(hdr, rax)
+            _at(conn, f"ATSH{hdr}")
+            _at(conn, f"ATCRA{rh}" if rh else "ATCRA")
+            if opts.get("tmo"):
+                _at(conn, f"ATST{opts['tmo']}")
+            if opts.get("fcm1"):
+                for x in (f"ATFCSH{hdr}", "ATFCSD300000", "ATFCSM1"):
+                    _at(conn, x)
+            want = bytes((int(cmd[:2], 16) + 0x40,)) + bytes.fromhex(cmd[2:])
+            data = next((d[len(want):] for _, d in ask(conn, cmd, services=("21", "22")) if d[:len(want)] == want), None)
+            if opts.get("fcm1"):
+                _at(conn, "ATFCSM0")
+            if opts.get("tmo"):
+                _at(conn, "ATST32")
+            for raw_id, name, fmt, unit, _ in sigs[addr]:
+                v, text = (None, "") if data is None else S.decode(fmt, data)
+                if v is None or ("map" not in fmt and not S.in_range(fmt, v)):
+                    out["silent"].append(raw_id)
+                    continue
+                answered.add(addr)
+                out["answered"].append(raw_id)
+                out["values"].append((f"OBDb {name}", text if "map" in fmt else v, "" if "map" in fmt else unit))
+    finally:
+        for x in ("ATSH7DF", "ATCRA", "ATFCSM0", "ATST32"):
+            try:
+                _at(conn, x)
+            except Exception:
+                pass
+    if not only_answered or ck not in _ANSWERED:
+        _ANSWERED[ck] = answered
+    return out

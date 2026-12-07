@@ -56,6 +56,9 @@ parts_sourcing/sample_sheet.html
 # per-car record files (your customers' cars stay on your device)
 records/
 community_work/
+sim/diagent/data/
+sim/diagent/scenarios/
+sim/scratch/
 
 # Your ZIP, yards and mailbox for parts sourcing (copy parts_sourcing/parts_sourcing/sourcing.local.example.json)
 parts_sourcing/parts_sourcing/sourcing.local.json
