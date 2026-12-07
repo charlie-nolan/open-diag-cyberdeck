@@ -41,6 +41,7 @@ Every one of these runs without a car, a cable or any data files, and all of the
 | File | What it simulates | What it proves |
 |---|---|---|
 | `kb/tests/test_obd_all.py` | An ELM327 adapter on a pseudo-terminal, answering the way a real one does with headers on. Three cars: an ISO 9141 four-cylinder, a J1850 VPW V8, and a CAN V6 with a wideband O2 sensor, a transmission ECU and PIDs past 5F. | `obd_all.py` works through the real python-obd and a real serial port, on three protocols, with two ECUs answering, multi-frame CAN replies and the slow protocol search. |
+| `kb/tests/test_obdb.py` | A CAN ELM327 on a pseudo-terminal that answers service 21/22 reads after the header setup OBDb definitions ask for. | `obd_all.read_obdb` and `obdb_signals.py` decode maker-specific values, drop readings outside their own range, and refuse any write. |
 | `makes/tests/fake_vpw.py` | An OBDLink EX on a J1850 VPW GM truck, with real frame layout and CRC. | `gm_live.py` decodes GM frames and never sends a write. |
 | `kb/tests/test_ssm_live.py` | Subaru SSM2 init replies with chosen capability bits. | The deck shows only the live values this ECU advertises, and hides the misfire counters when the ECU doesn't have them. |
 | `kb/tests/test_live_units.py`, `test_telemetry.py`, `test_zone_parsing.py` | Readings in different units and forms from both cables, and manual range rows. | The same reading converts to the same value and verdict either way, and manual ranges parse correctly. |
@@ -52,10 +53,10 @@ Earlier, the SSM code was also run against a simulated Subaru ECU (SYS ID A11001
 
 ## Whole-fleet simulation
 
-`tools/sim_fleet.py` runs simulated cars from every make DB you've built through the app's own code, with no car,
+`sim/fleet_sim.py` runs simulated cars from every make DB you've built through the app's own code, with no car,
 cable or model:
 
-    venv/bin/python tools/sim_fleet.py [--seed 20261201] [--per-make 6] [--makes honda,toyota]
+    python3 sim/fleet_sim.py [--makes subaru,honda,toyota] [--per-make 6]
 
 For each make it picks a few real cars from that make's own vehicle table, so no one car is built in. For each car it:
 
@@ -68,14 +69,13 @@ For each make it picks a few real cars from that make's own vehicle table, so no
   sensor, open sensor circuit, readings that contradict each other), encodes the values into OBD-II bytes straight
   from the SAE J1979 standard rather than from the app's own tables, then runs those bytes through the same decode,
   units, manual-range judging and DATA CHECK as a real read;
+- checks that every OBDb signal for the car decodes at its extremes;
 - runs the whole case through DATA CHECK and common issues.
 
 Once per make it also checks that the model names a VIN decode fills in can be picked on Intake, that every baked
 card can be reached from some car, and that torque rows agree in N·m and ft-lb. For Subaru it compares the SSM
-logger's conversions with FreeSSM's table for the same addresses.
-
-It writes `logs/sim_fleet/<date>/report.md` (a table per make plus every problem), `problems.tsv` and `cars.jsonl`.
-Those stay private: the VINs are fake, but problem lines quote manual text.
+logger's conversions with FreeSSM's table for the same addresses. The report goes under `logs/`, which stays private
+(the VINs are fake, but problem lines quote manual text).
 
 Why: one run touches every make the same way, so a bug that only shows up on a Honda, or on a 1998 VIN, or on a card
 nobody can reach, turns up on the desk instead of in someone's driveway. The cars and pages come from the real
@@ -86,10 +86,15 @@ databases, so the tests aren't made-up data checking made-up data.
 | Tool | What it does | Why |
 |---|---|---|
 | `tools/verdict_ab.py` | Picks real owner threads where the owner confirmed the fix, hides the fix, runs the case through the Home app's own code path with a given model, and scores where the real fix lands in the ranking. | Comparing models on real repairs across many makes, not on how an answer sounds. This is how Qwen4 was chosen ([BENCHMARK_QWEN4.md](BENCHMARK_QWEN4.md)). |
-| `tools/scenario.py` | Loads one of those real owner threads into the Home app as a case of its own (`list`, `load N`, `answer N`), in a separate case file so your real cases aren't touched. You work the case yourself, then read what the owner said fixed it. | Trying the app by hand on real repairs from many makes, and judging the answer against what actually fixed the car rather than against a case I wrote. |
+| `sim/scenario.py` | Loads one of those real owner threads into the Home app as a case of its own (`list`, `load N`, `answer N`), in a separate case file (point `session_db` in `app/config.json` at it) so your real cases aren't touched. You work the case yourself, then read what the owner said fixed it. | Trying the app by hand on real repairs from many makes, and judging the answer against what actually fixed the car rather than against a case I wrote. |
 | `tools/model_ab.py` | Sends a held-out set of prompts to two or more models the way the app does, and measures speed and source-check accuracy. | A quick check before switching a model. |
 | `tools/bench_run.py` | Runs a build step and records wall time, CPU, memory and GPU use. | The numbers in [BUILD_ESTIMATES.md](BUILD_ESTIMATES.md). |
-| open-diag-laptop `tests/sim/` | A blind simulation harness for the single-car build: fixed cases, every model call logged, graded without knowing which model answered. | Comparing backends (local Qwen, Claude, others) on the same cases without bias from the grader. |
+| `sim/run_sim.py`, `sim/blind_grade.py` | Runs the real Home app headless on a fixed set of cases with a chosen model, logs every call, then grades the answers without knowing which model wrote them. | Comparing models, or a fine-tuned model against its base, inside the actual app and without bias from the grader. |
+
+These are also how the fine-tuned deck models get checked: the fleet simulation and tests run before training data
+is built, and `run_sim.py` and `blind_grade.py` compare the trained model with the base one afterwards. The full list
+of simulators and their commands is in [sim/README.md](../sim/README.md); the training side is in
+[FINETUNING_PIPELINE.md](FINETUNING_PIPELINE.md#6-offline-ecu-emulators-simulators-tests-and-real-world-feedback).
 
 Limits: the simulated cars use made-up values and only the protocols listed above. They prove the code decodes and
 refuses what it should; they don't prove a given real car answers the same way. Real-car use so far is the 2002

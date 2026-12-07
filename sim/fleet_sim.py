@@ -3,7 +3,7 @@
 Seeded fleet simulation: sample cars from every make DB in kb/ and run them through the app's own code paths,
 without a car or a cable. Read-only: opens the DBs read-only and never talks to a port or an ECU.
 
-    venv/bin/python tools/sim_fleet.py [--seed 20261201] [--per-make 6] [--makes honda,toyota] [--out DIR]
+    python3 sim/fleet_sim.py [--seed 20261201] [--per-make 6] [--makes honda,toyota] [--out DIR]
 
 Per car (picked from the make DB's own vehicle table, so nothing is tied to one car):
   vin        a synthetic VIN (real WMI for the make from NHTSA vPIC when the local vPIC is there, else the app's
@@ -17,8 +17,7 @@ Per car (picked from the make DB's own vehicle table, so nothing is tied to one 
              open sensor, contradictory readings): physical truth -> J1979 bytes (encoded here from the standard,
              not from the app's tables) -> obd_all.decode -> the live line read_all builds -> live_data.parse /
              explain, telemetry_ref.normalize / judge (the make DB's cited zones), sanity_check.check_live
-  obdb       obd_all.obdb_signals for the car: every format decodes at its extremes without an error (skipped
-             when this checkout has no OBDb reader)
+  obdb       obd_all.obdb_signals for the car: every format decodes at its extremes without an error
   case       sanity_check.check on the whole simulated case; common_issues.gather
 Per make once: vPIC model names vs the DB's model names (what the VIN fills in vs what Intake can select),
 baked cards no car row can reach, torque rows whose N·m and ft-lb disagree.
@@ -30,7 +29,6 @@ VINs are synthetic, but the problem lines quote manual text).
 import argparse
 import collections
 import datetime
-import glob
 import json
 import os
 import random
@@ -52,15 +50,11 @@ import live_data                # noqa: E402
 import telemetry_ref as T       # noqa: E402
 import sanity_check             # noqa: E402
 import common_issues            # noqa: E402
-try:
-    import obdb_signals         # noqa: E402
-except ImportError:
-    obdb_signals = None
+import obdb_signals             # noqa: E402
 from kb_retriever import Retriever   # noqa: E402
 
 VIN_CHARS = "ABCDEFGHJKLMNPRSTUVWXYZ0123456789"
 VIN_LETTERS = "ABCDEFGHJKLMNPRSTUVWXYZ"
-
 
 class Log:
     def __init__(self):
@@ -69,23 +63,6 @@ class Log:
     def add(self, make, car, area, level, msg):
         self.rows.append((make, car, area, level, msg))
 
-
-NOT_A_MAKE_DB = {"general", "vin", "romid", "nhtsa_all", "stackexchange_qa", "charm_reads", "yards", "cards"}
-MAKE_DISPLAY = {"bmw": "BMW", "gmc": "GMC", "srt": "SRT", "ud": "UD", "mercedes_benz": "Mercedes-Benz",
-                "land_rover": "Land Rover", "mitsubishi_fuso": "Mitsubishi Fuso", "mini": "Mini"}
-
-
-def available_makes(kb_dir):
-    """The makes that have a knowledge DB in kb_dir, Subaru first, the rest alphabetical."""
-    out = set()
-    for f in glob.glob(os.path.join(kb_dir, "*.db")):
-        n = os.path.basename(f)[:-3]
-        if n in NOT_A_MAKE_DB or "." in n or n.startswith(("bake_work", "cards", "_")):
-            continue
-        out.add(MAKE_DISPLAY.get(n, n.replace("_", " ").title()))
-    return sorted(out, key=lambda m: (m != "Subaru", m))
-
-
 def check_digit(vin16):
     """The 9th character for a VIN whose 9th position is a placeholder (49 CFR 565.15)."""
     trans = {**{str(d): d for d in range(10)}, **dict(zip("ABCDEFGH", range(1, 9))),
@@ -93,7 +70,6 @@ def check_digit(vin16):
     w = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2]
     s = sum(trans[c] * k for c, k in zip(vin16, w))
     return "X" if s % 11 == 10 else str(s % 11)
-
 
 def make_vin(rng, wmi, year, pos7_letter=None):
     """Synthetic 17-char VIN: real WMI, random VDS, year code, valid check digit. Position 7 follows the
@@ -109,7 +85,6 @@ def make_vin(rng, wmi, year, pos7_letter=None):
     v[8] = check_digit(v)
     return "".join(v)
 
-
 def vpic(sql):
     if not shutil.which("psql"):
         return None
@@ -122,12 +97,10 @@ def vpic(sql):
         return None
     return [line.split("\t") for line in out.stdout.splitlines() if line]
 
-
 def vpic_make_names(label):
     """NHTSA's spellings of the make (vPIC make table)."""
     n = label.upper().replace("-", " ")
     return {label.upper(), n, n.replace(" ", "-")}
-
 
 def wmis_for(label):
     """[(wmi, source)] real WMIs of light vehicles for this make: vPIC (passenger car, truck, MPV, US/JP/KR/EU
@@ -141,17 +114,14 @@ def wmis_for(label):
         out = [(w, "builtin") for w, m in V.WMI.items() if m.lower() == label.lower()]
     return out
 
-
 def vpic_models(label):
     names = "','".join(x.replace("'", "") for x in vpic_make_names(label))
     rows = vpic("SELECT DISTINCT m.name FROM vpic.make_model mm JOIN vpic.make k ON k.id=mm.makeid JOIN vpic.model m "
                 f"ON m.id=mm.modelid WHERE upper(k.name) IN ('{names}')")
     return None if rows is None else {r[0] for r in rows}
 
-
 def norm_model(s):
     return re.sub(r"[^a-z0-9]", "", (s or "").lower())
-
 
 def sae_expect(code):
     """What SAE J2012 fixes about a generic powertrain code's wording, by its number alone: (kind, number) pairs
@@ -178,10 +148,8 @@ def sae_expect(code):
         return [("bank", 2), ("sensor", 1 if n <= 155 else 2)]
     return []
 
-
 SAE_CODES = ["P0171", "P0172", "P0174", "P0175", "P0420", "P0430", "P0131", "P0133", "P0136", "P0141", "P0151",
              "P0153", "P0300", "P0301", "P0302", "P0303", "P0304", "P0305", "P0306", "P0201", "P0202", "P0204"]
-
 
 def sae_conflict(code, desc):
     """The first number/word in the description that contradicts the code's SAE structure, or ''."""
@@ -205,7 +173,6 @@ def sae_conflict(code, desc):
                 return f"says {other}, SAE number means {kind}"
     return ""
 
-
 def page_desc(code, text):
     """The description the car's own diagnostic page gives for the code: the rest of the first line that names it
     ('DTC P0171 SYSTEM TOO LEAN (BANK 1)', '... (DTC) P0171: The fuel system is too lean.'), or the next line when
@@ -226,15 +193,12 @@ def page_desc(code, text):
             return rest[:140]
     return ""
 
-
 def _b1(x):
     return bytes([max(0, min(255, int(round(x))))])
-
 
 def _b2(x):
     x = max(0, min(65535, int(round(x))))
     return bytes([x >> 8, x & 255])
-
 
 ENC = {
     0x04: lambda v: _b1(v * 255 / 100), 0x05: lambda v: _b1(v + 40), 0x06: lambda v: _b1(v * 128 / 100 + 128),
@@ -250,17 +214,14 @@ RES = {0x04: 0.4, 0x06: 0.8, 0x07: 0.8, 0x0E: 0.5, 0x10: 0.01, 0x11: 0.4, 0x2F: 
 KEY = {0x04: "load", 0x05: "ect", 0x06: "stft", 0x07: "ltft", 0x0B: "map", 0x0C: "rpm", 0x0D: "speed",
        0x0E: "timing", 0x0F: "iat", 0x10: "maf", 0x11: "tps", 0x33: "baro", 0x42: "ecu_volts", 0x14: "o2"}
 
-
 def u(rng, a, b, nd=1):
     return round(rng.uniform(a, b), nd)
-
 
 def warm_idle(rng):
     return {0x0C: u(rng, 650, 800, 0), 0x05: u(rng, 86, 98, 0), 0x06: u(rng, -3, 3), 0x07: u(rng, -4, 4),
             0x0B: u(rng, 28, 36, 0), 0x11: u(rng, 0, 2), 0x04: u(rng, 18, 30), 0x10: u(rng, 2.0, 4.5, 2),
             0x0F: u(rng, 20, 40, 0), 0x0D: 0, 0x0E: u(rng, 6, 16), 0x33: u(rng, 97, 101, 0),
             0x42: u(rng, 13.8, 14.5, 2), 0x14: u(rng, 0.15, 0.85, 2), 0x2F: u(rng, 20, 90)}
-
 
 def scenario(rng, name):
     """(truth {pid: value}, expect) for one scenario. expect: words live_data.explain must say ('say'), must not
@@ -296,10 +257,8 @@ def scenario(rng, name):
         return t, {"flag": True, "key": "rpm"}
     raise ValueError(name)
 
-
 SCENARIOS = ["healthy", "healthy", "cold_start", "lean", "overheat", "no_charge", "weak_vacuum", "dead_o2",
              "open_sensor", "contradiction"]
-
 
 def build_line(truth):
     """Encode -> obd_all.decode -> the line read_all writes (key values first, Volts after them).
@@ -329,7 +288,6 @@ def build_line(truth):
     out += [x for p in vals if p not in first for x in vals[p]]
     return " | ".join(f"{a} {b} {c}".rstrip() for a, b, c in out), errs
 
-
 def pick_cars(db, rng, n):
     rows = db.execute("SELECT v.id, v.model, v.year, v.engine, (SELECT count(*) FROM dtc_procedure d WHERE "
                       "d.vehicle_id=v.id) FROM vehicle v").fetchall()
@@ -347,7 +305,6 @@ def pick_cars(db, rng, n):
         engines = [e for e, _ in by[(model, year)] if e]
         cars.append({"model": model, "year": year, "engine": rng.choice(sorted(set(engines))) if engines else None})
     return cars
-
 
 def per_make_checks(label, path, db, log, rng):
     vm = vpic_models(label)
@@ -390,7 +347,6 @@ def per_make_checks(label, path, db, log, rng):
         log.add(label, "", "vin", "WARN", "no WMI known for this make (vPIC or built-in): VIN can't pick this DB")
     return wm
 
-
 def ssm_check(log):
     """telemetry_logger's SSM conversions vs FreeSSM's measuring-block table for the same address."""
     sys.path.insert(0, os.path.join(ROOT, "app", "ssm"))
@@ -399,7 +355,11 @@ def ssm_check(log):
     except Exception as e:
         log.add("Subaru", "", "ssm", "FAIL", f"telemetry_logger import: {e}")
         return
-    blocks = json.load(open(os.path.join(ROOT, "app", "ssm", "freessm_ssm2_tables.json")))["measuring_blocks"]
+    tp = os.path.join(ROOT, "app", "ssm", "freessm_ssm2_tables.json")
+    if not os.path.isfile(tp):
+        log.add("Subaru", "", "ssm", "INFO", "freessm_ssm2_tables.json absent; SSM conversion check skipped")
+        return
+    blocks = json.load(open(tp))["measuring_blocks"]
     by = {}
     for b in blocks:
         a = b.get("addr_high") if b.get("addr_high") is not None else b.get("addr_low")
@@ -425,7 +385,6 @@ def ssm_check(log):
                 break
         checked += 1
     log.add("Subaru", "", "ssm", "INFO", f"{checked} SSM logger conversions compared with FreeSSM")
-
 
 def run_car(label, path, car, rng, log, scen, wm, summary):
     tag = f"{car['year']} {car['model']}" + (f" {car['engine']}" if car["engine"] else "")
@@ -540,8 +499,6 @@ def run_car(label, path, car, rng, log, scen, wm, summary):
     except Exception as e:
         log.add(label, tag, "zones", "FAIL", f"normalize/judge crashed: {e!r}")
     try:
-        if obdb_signals is None or not hasattr(obd_all, "obdb_signals"):
-            raise LookupError("no OBDb reader in this checkout")
         sigs = obd_all.obdb_signals(car_d, path)
         n_sig = sum(len(v) for v in sigs.values())
         never = 0
@@ -558,8 +515,6 @@ def run_car(label, path, car, rng, log, scen, wm, summary):
         if never:
             log.add(label, tag, "obdb", "WARN", f"{never} of {n_sig} OBDb signals decode outside their own range at "
                     "every test fill (scaling or range suspect)")
-    except LookupError:
-        rec["obdb"] = None
     except Exception as e:
         log.add(label, tag, "obdb", "FAIL", f"obdb_signals crashed: {e!r}")
     try:
@@ -581,7 +536,6 @@ def run_car(label, path, car, rng, log, scen, wm, summary):
     r.db.close()
     return rec
 
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=20261201)
@@ -592,7 +546,7 @@ def main():
     out = a.out or os.path.join(ROOT, "logs", "sim_fleet", datetime.datetime.now().strftime("%Y%m%d_%H%M"))
     os.makedirs(out, exist_ok=True)
     log = Log()
-    makes = available_makes(KB)
+    makes = V.available_makes(KB)
     if a.makes:
         want = {m.strip().lower() for m in a.makes.split(",")}
         makes = [m for m in makes if m.lower() in want or V.slug(m) in want]
@@ -645,7 +599,6 @@ def main():
     write_report(out, a, makes, stats, log, time.time() - t0)
     print(os.path.join(out, "report.md"))
 
-
 def write_report(out, a, makes, stats, log, secs):
     by = collections.defaultdict(lambda: collections.Counter())
     for make, car, area, level, msg in log.rows:
@@ -668,7 +621,6 @@ def write_report(out, a, makes, stats, log, secs):
         lines.append(f"- {lv} {area} x{n}: e.g. {ex[:260]}")
     lines += ["", "## Notes", ""] + [f"- {mk}: {msg}" for mk, car, area, lv, msg in log.rows if lv == "INFO"]
     open(os.path.join(out, "report.md"), "w").write("\n".join(lines) + "\n")
-
 
 if __name__ == "__main__":
     main()

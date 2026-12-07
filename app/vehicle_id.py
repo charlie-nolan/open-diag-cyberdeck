@@ -11,6 +11,8 @@ VIN decoding: if kb/vin.db exists (NHTSA vPIC converted on the PC, see VIN_DECOD
 the make; otherwise a built-in table of common WMIs. Year comes from VIN position 10 for every make.
 Model is filled in only where it is unambiguous (Subaru chassis code, positions 4-5).
 """
+import datetime
+import glob
 import json
 import os
 import re
@@ -21,6 +23,23 @@ MAKES = ["Subaru", "Acura", "Audi", "BMW", "Buick", "Cadillac", "Chevrolet", "Ch
          "Mini", "Mitsubishi", "Nissan", "Pontiac", "Porsche", "Ram", "Saab", "Saturn", "Scion", "Suzuki",
          "Toyota", "Volkswagen", "Volvo", "Alfa Romeo", "Dacia", "Fiat", "Jaguar", "Lada", "Land Rover", "Renault",
          "Seat", "Skoda", "Smart"]
+
+NOT_A_MAKE_DB = {"general", "vin", "romid", "nhtsa_all", "stackexchange_qa", "charm_reads", "yards", "cards"}
+MAKE_DISPLAY = {"bmw": "BMW", "gmc": "GMC", "srt": "SRT", "ud": "UD", "mercedes_benz": "Mercedes-Benz",
+                "land_rover": "Land Rover", "mitsubishi_fuso": "Mitsubishi Fuso", "mini": "Mini"}
+
+
+def available_makes(kb_dir):
+    """The makes that have a knowledge DB in kb_dir, as the Intake dropdown shows them: Subaru first, the rest
+    alphabetical. Built from the files, so a make is listed exactly when its DB is there (the fixed MAKES list
+    had makes with no DB and missed makes with one; audit 2026-11-08). [] when the folder has none."""
+    out = set()
+    for f in glob.glob(os.path.join(os.path.expanduser(kb_dir or ""), "*.db")):
+        n = os.path.basename(f)[:-3]
+        if n in NOT_A_MAKE_DB or "." in n or n.startswith(("bake_work", "cards", "_")):
+            continue
+        out.add(MAKE_DISPLAY.get(n, n.replace("_", " ").title()))
+    return sorted(out, key=lambda m: (m != "Subaru", m))
 
 ALIASES = {"chevrolet": ["chevy"], "volkswagen": ["vw"], "mercedes-benz": ["mercedes", "mercedes_benz"],
            "mini": ["mini_cooper"], "ram": ["dodge_ram", "dodge"]}
@@ -95,7 +114,24 @@ def vin_year(vin):
     year = 1980 + i
     if vin[6].isalpha():
         year += 30
+        if year > datetime.date.today().year + 1:
+            year -= 30
     return year
+
+
+def match_model(name, names):
+    """The entry of names (the make DB's model list) that is the same model as name (a VIN decode's spelling):
+    exact first, then ignoring case, spaces, dashes and dots ('CR-V' -> 'CR V', 'XT6' -> 'XT-6'). '' when none."""
+    if not name:
+        return ""
+    if name in names:
+        return name
+
+    def _key(s):
+        return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+    hits = [n for n in names if _key(n) == _key(name)]
+    return hits[0] if len(hits) == 1 else ""
 
 
 def make_from_vin_db(wmi, vin_db):
