@@ -48,9 +48,10 @@ class RecordsScreen:
             self.session.set("intake_summary", "")
         model = v["model"] or None
         year = int(v["year"]) if v["year"].isdigit() else None
-        if (model, year) != (CFG.get("kb_model"), CFG.get("kb_year")):
+        engine = v.get("engine") or None
+        if (model, year, engine) != (CFG.get("kb_model"), CFG.get("kb_year"), CFG.get("kb_engine")):
             self._lookup_gen = getattr(self, "_lookup_gen", 0) + 1
-            CFG["kb_model"], CFG["kb_year"] = model, year
+            CFG["kb_model"], CFG["kb_year"], CFG["kb_engine"] = model, year, engine
             if hasattr(self, "cmb_p_year"):
                 self._sync_parts_car()
             try:
@@ -62,12 +63,34 @@ class RecordsScreen:
             self.session.set("earlier_visits", "")
         self._past_readings(key, v)
         case = self.session.case_summary()
-        if case != self.last_case:
-            self.last_case = case
+        core = self.session.case_summary(exclude=("wide_evidence", "suspect_results"))
+        if core != getattr(self, "_last_core", None):
+            self._last_core = core
             self.session.set("final_verdict", "")
             self.chat_started = False
+        self.last_case = case
         self._file_visit()
-        return case
+        self._auto_wide()
+        return self.session.case_summary()
+
+    def _wide_key(self):
+        """What the across-all-cars pass depends on: the codes, the symptoms and the live data."""
+        return "|".join(self.session.get(k) or "" for k in ("dtcs", "symptoms", "telemetry", "vehicle"))
+
+    def _auto_wide(self):
+        """Run the wide pass automatically when the case is saved so it is ready (or visibly working, in Brainstorm)
+        by the time the mechanic opens chat. Reruns only when the codes, symptoms, readings or car change."""
+        if not CFG.get("auto_wide", True) or not hasattr(self, "txt_chat"):
+            return
+        key = self._wide_key()
+        if key == self.session.get("wide_key") or not key.strip("|"):
+            return
+        active_dtcs, q_text = self.session.retrieval_query()
+        if not (active_dtcs or q_text or self.session.get("telemetry")):
+            return
+        self.session.set("wide_key", key)
+        self.session.set("wide_evidence", "")
+        self._wide_start(auto=True)
 
     def _file_visit(self):
         """File the open case under its car's VIN (one row per case, updated as it changes)."""
@@ -403,7 +426,8 @@ class RecordsScreen:
     CASE_KEYS = ("dtcs", "telemetry", "telemetry_source", "mode06", "past_readings", "symptoms", "ruled_out",
                  "suspect", "history", "intake_note", "intake_summary", "final_verdict", "saved_debate",
                  "saved_wildcard", "wide_evidence", "drive_log", "drive_log_short", "chart_reads", "chat_notes", "drive_id",
-                 "maint_selected", "maint_status")
+                 "maint_selected", "maint_status", "wide_key", "suspects_json", "suspect_results", "repair_plan",
+                 "office_packet", "office_text", "suspects_first")
     CAR_KEYS = ("vehicle", "vehicle_info", "earlier_visits")
 
     def _clear_case(self):

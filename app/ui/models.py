@@ -20,18 +20,32 @@ class ThinkingDeepModel(OpenAICompatModel):
     to the screen; the text handed back is the answer after </think>, so callers see what they saw before.
     Thinking tokens count against max_tokens, so THINK_BUDGET is added; the total stays inside the server's context
     (CTX, the 16k context the server runs with) after a rough prompt estimate. The card asks for long outputs; 16k is the limit here."""
-    THINK_BUDGET, CTX = 8192, 16384
+    THINK_BUDGET, CTX = 1536, 16384
+    NEXT_CALL = {}
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
         self.options = {"top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}
-        self.template_extra = {"reasoning_effort": k["effort"]} if k.get("effort") else {}
+        self.default_effort = k.get("effort") or ""
+        tb = k.get("think_budget")
+        self.default_think_budget = self.THINK_BUDGET if tb is None else int(tb)
 
     def generate(self, prompt, on_token, keep_history=False, max_new_tokens=None, temperature=None):
         t = 1.0
+        call, ThinkingDeepModel.NEXT_CALL = ThinkingDeepModel.NEXT_CALL, {}
+        effort = call.get("effort", self.default_effort)
+        budget = int(call.get("think_budget", self.default_think_budget))
         est = int((len(prompt) + len(self.system_prompt or "")) / 3.2) + 256
-        n = max(512, min((max_new_tokens or self.max_new_tokens) + self.THINK_BUDGET, self.CTX - est))
-        text = super().generate(prompt, on_token, keep_history=keep_history, max_new_tokens=n, temperature=t)
+        n = max(512, min((max_new_tokens or self.max_new_tokens) + max(0, budget), self.CTX - est))
+        old_opts = dict(self.options)
+        self.template_extra = {"reasoning_effort": effort} if effort else {}
+        if budget >= 0:
+            self.options["reasoning_budget_tokens"] = budget
+        try:
+            text = super().generate(prompt, on_token, keep_history=keep_history, max_new_tokens=n, temperature=t)
+        finally:
+            self.options = old_opts
+            self.template_extra = {}
         if "<think>" in text and not re.sub(r"(?s)^.*?</think>", "", text).strip() and "[LLM error" not in text:
             return "[LLM error: the model used its whole answer budget thinking and wrote no answer. Run it again.]"
         return re.sub(r"(?s)^.*?</think>\s*", "", text) if "</think>" in text else text
@@ -107,7 +121,8 @@ class ModelManager:
         if role == "deep" and self.cfg.get("home_llamacpp_think_deep", True):
             return ThinkingDeepModel(have[0], system_prompt=system, url=url, key_env="", temperature=temp,
                                      enable_thinking=True, template_kwargs=True,
-                                     effort=self.cfg.get("home_llamacpp_effort", "low"))
+                                     effort=self.cfg.get("home_llamacpp_effort", "low"),
+                                     think_budget=self.cfg.get("home_llamacpp_think_budget", 1536))
         return OpenAICompatModel(have[0], system_prompt=system, url=url, key_env="", temperature=temp,
                                  enable_thinking=role == "think", template_kwargs=True, options=opts)
 

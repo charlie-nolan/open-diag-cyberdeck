@@ -130,8 +130,9 @@ def case_meanings(codes, own_db=None):
     return out
 
 
-def gather(kb_dir, codes=(), text="", exclude_threads=(), per_make=200, own_db=None):
-    """Rows (make, model, year, thread_id, cause_key, label, role, url) from every make's community tables."""
+def gather(kb_dir, codes=(), text="", exclude_threads=(), per_make=200, own_db=None, progress=None):
+    """Rows (make, model, year, thread_id, cause_key, label, role, url) from every make's community tables.
+    progress(make, n_threads) is called after each make that has matching threads (the app shows it live)."""
     cm = case_meanings(codes, own_db)
     rows = []
     for make, path in make_dbs(kb_dir):
@@ -152,6 +153,8 @@ def gather(kb_dir, codes=(), text="", exclude_threads=(), per_make=200, own_db=N
                 ids = [i for i in dict.fromkeys(ids) if i not in skip]
                 if not ids:
                     continue
+                if progress:
+                    progress(make, len(ids))
                 q = ",".join("?" * len(ids))
                 cars = {r[0]: (r[1], r[2], r[3]) for r in c.execute(
                     f"SELECT id, model, year, url FROM comm_thread WHERE id IN ({q})", ids)}
@@ -201,10 +204,13 @@ def mechanisms(rows, embed=None, top=8, car_model=None, car_year=None, years_win
     grp = _groups(list(labels), labels, embed)
     agg = {}
     for make, model, year, tid, key, label, role, url in rows:
-        g = agg.setdefault(grp[key], {"fixed": set(), "suggested": set(), "ruled_out": set(), "makes": {},
-                                      "this_car": set(), "urls": []})
+        g = agg.setdefault(grp[key], {"fixed": set(), "confirmed": set(), "suggested": set(), "ruled_out": set(), "makes": {},
+                                      "this_car": set(), "urls": [], "threads": {}})
         if role in ("fix_confirmed", "fix_claimed"):
             g["fixed"].add((make, tid))
+            if role == "fix_confirmed":
+                g["confirmed"].add((make, tid))
+            g["threads"][(make, tid)] = (model, year, url)
             if url and url not in g["urls"] and len(g["urls"]) < 2:
                 g["urls"].append(url)
             g["makes"][make] = g["makes"].get(make, 0) + 1
@@ -219,43 +225,96 @@ def mechanisms(rows, embed=None, top=8, car_model=None, car_year=None, years_win
     for g, e in agg.items():
         if not e["fixed"]:
             continue
-        out.append({"mechanism": labels[g][0], "fixed": len(e["fixed"]), "suggested": len(e["suggested"]),
+        out.append({"mechanism": labels[g][0], "fixed": len(e["fixed"]), "confirmed": len(e["confirmed"]),
+                    "suggested": len(e["suggested"]),
                     "ruled_out": len(e["ruled_out"]), "makes": len(e["makes"]),
                     "by_make": sorted(e["makes"].items(), key=lambda kv: -kv[1]), "this_car": len(e["this_car"]),
-                    "urls": e["urls"]})
-    out.sort(key=lambda x: (-x["fixed"], -x["makes"]))
+                    "urls": e["urls"], "threads": e["threads"]})
+    out.sort(key=lambda x: (-x["fixed"], -x["confirmed"], -x["makes"]))
     return out[:top]
 
 
+def owner_tests(kb_dir, mech, per=2, own_make=None, car_model=None):
+    """For each mechanism: tests owners actually ran in the threads where that fix was confirmed, own model first.
+    {mechanism: [{test, tool, result, make, model, year, url}]}; read from each make's comm_test (status 'ran')."""
+    paths = dict(make_dbs(kb_dir))
+    out = {}
+    for m in mech:
+        got = []
+        by_make = {}
+        for (make, tid), info in m.get("threads", {}).items():
+            by_make.setdefault(make, {})[tid] = info
+        for make, th in by_make.items():
+            path = paths.get(make)
+            if not path:
+                continue
+            try:
+                with community_ref._CONN_LOCK:
+                    c, _ = community_ref._open(path)
+                    q = ",".join("?" * len(th))
+                    rows = c.execute(f"SELECT thread_id, test, tool, result FROM comm_test WHERE status='ran' AND "
+                                     f"coalesce(test,'')<>'' AND thread_id IN ({q}) ORDER BY score DESC", list(th)).fetchall()
+            except sqlite3.Error:
+                continue
+            for tid, test, tool, result in rows:
+                model, year, url = th[tid]
+                got.append({"test": test, "tool": tool or "", "result": result or "", "make": make,
+                            "model": model or "", "year": year, "url": url or ""})
+        got.sort(key=lambda t: (not (car_model and t["model"].lower() == car_model.lower()),
+                                not (own_make and t["make"].lower() == own_make.lower())))
+        seen, keep = set(), []
+        for t in got:
+            k = re.sub(r"\W+", " ", t["test"].lower()).strip()
+            if k not in seen:
+                seen.add(k)
+                keep.append(t)
+        out[m["mechanism"]] = keep[:per]
+    return out
+
+
 def block(kb_dir, codes=(), text="", embed=None, car_model=None, car_year=None, exclude_threads=(), cap=1500,
-          own_db=None, live=""):
+          own_db=None, live="", progress=None, tests=False, compact=False):
     """The [ACROSS ALL CARS] prompt block, or '' when there is nothing confirmed to show. live: the case's live-data
-    string; its plain-language meanings join the symptom search when there are no codes."""
+    string; its plain-language meanings join the symptom search when there are no codes. compact: the short header
+    and at most 4 mechanisms, for the deck's 4k-context models."""
     if live and not codes:
         try:
             import live_data
             text = " ".join([text or ""] + live_data.explain(live))
         except Exception:
             pass
-    rows = gather(kb_dir, codes, text, exclude_threads, own_db=own_db)
+    rows = gather(kb_dir, codes, text, exclude_threads, own_db=own_db, progress=progress)
     mech = mechanisms(rows, embed, car_model=car_model, car_year=car_year)
     if not mech:
         return ""
+    own_make = next((m for m, p in make_dbs(kb_dir) if own_db and os.path.abspath(p) == os.path.abspath(own_db)), None)
+    if compact:
+        mech = mech[:4]
+    ran = owner_tests(kb_dir, mech, per=1 if compact else 2, own_make=own_make, car_model=car_model) if tests else {}
     cm = case_meanings(codes, own_db)
     what = "; ".join(f"{k} ({d.lower()})" if d else k for k, d, _ in cm) if cm else "these symptoms and readings"
-    lines = [f"[ACROSS ALL CARS: BACKGROUND KNOWLEDGE ONLY. What owners of every make confirmed fixed {what}, matched "
-             "by the code's meaning, not its number. This is general mechanics and troubleshooting experience about how "
-             "this fault behaves on cars in general, like a master tech's memory of other jobs. Where this car's own "
-             "manual, cards, reports or readings point elsewhere, they win. Where they are silent, a mechanism argued "
-             "from this evidence may lead, if this car has the part, with the counts and links cited and the reasoning "
-             "spelled out. It is never a spec, a step or a part number, and never a reason to skip the manual's own "
-             "test.]"]
+    if compact:
+        lines = [f"[ACROSS ALL CARS: background only. What owners of every make confirmed fixed {what}. This car's own "
+                 "manual and readings win where they speak; never a spec, step or part number.]"]
+    else:
+        lines = [f"[ACROSS ALL CARS: BACKGROUND KNOWLEDGE ONLY. What owners of every make confirmed fixed {what}, matched "
+                 "by the code's meaning, not its number. This is general mechanics and troubleshooting experience about how "
+                 "this fault behaves on cars in general, like a master tech's memory of other jobs. Where this car's own "
+                 "manual, cards, reports or readings point elsewhere, they win. Where they are silent, a mechanism argued "
+                 "from this evidence may lead, if this car has the part, with the counts and links cited and the reasoning "
+                 "spelled out. It is never a spec, a step or a part number, and never a reason to skip the manual's own "
+                 "test.]"]
     for m in mech:
         mk = ", ".join(f"{k} {v}" for k, v in m["by_make"][:4])
         own = f"; this model/years: {m['this_car']}" if m["this_car"] else ""
         lines.append(f"- {m['mechanism']}: fixed in {m['fixed']} threads across {m['makes']} makes ({mk}){own}; "
+                     f"{m.get('confirmed', 0)} of them confirmed by the owner afterwards; "
                      f"suggested {m['suggested']}, ruled out {m['ruled_out']}"
                      + (f" e.g. {m['urls'][0]}" if m["urls"] else ""))
+        for t in ran.get(m["mechanism"], []):
+            car = " ".join(str(x) for x in (t["year"] or "", t["make"], t["model"]) if x)
+            lines.append(f"    test an owner ran: {t['test']}" + (f" (tool: {t['tool']})" if t["tool"] else "")
+                         + (f" -> {t['result']}" if t["result"] else "") + f" [{car}] {t['url']}".rstrip())
     out, used = [], 0
     for ln in lines:
         if used + len(ln) + 1 > cap:

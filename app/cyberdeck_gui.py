@@ -84,6 +84,8 @@ from ui.screens.records import RecordsScreen
 from ui.screens.chat import ChatScreen
 from ui.screens.maintenance import MaintenanceScreen
 from ui.screens.verdict import VerdictScreen
+from ui.screens.suspects import SuspectsScreen
+from ui.screens.repairplan import RepairPlanScreen
 from ui.screens.parts import RepairPartsScreen
 from ui.screens.two_way import TwoWayTestsScreen
 import faithfulness
@@ -91,7 +93,7 @@ import ui.context
 from ui.context import ctx_factor
 
 
-class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, MaintenanceScreen, VerdictScreen, RepairPartsScreen, TwoWayTestsScreen, QMainWindow):
+class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, MaintenanceScreen, SuspectsScreen, RepairPlanScreen, VerdictScreen, RepairPartsScreen, TwoWayTestsScreen, QMainWindow):
     def __init__(self, bus=None):
         super().__init__()
         self.session = Session(CFG["session_db"])
@@ -101,6 +103,7 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
             v = {}
         if v.get("model"):
             CFG["kb_model"], CFG["kb_year"] = v["model"], int(v["year"]) if str(v.get("year", "")).isdigit() else None
+            CFG["kb_engine"] = v.get("engine") or None
         v["make"] = case_make(v)
         self.kb_msg = use_make(v["make"])
         try:
@@ -125,6 +128,7 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         self.chat_started = False
         self.chat_hist = []
         self.last_case = self.session.case_summary()
+        self._last_core = self.session.case_summary(exclude=("wide_evidence", "suspect_results"))
         self.last_debate = ""
         self.dictate_target = None
         self.dictate_widget = None
@@ -352,8 +356,13 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         if self.stack.currentIndex() == PAGE["tests"] and i != PAGE["tests"] and self.test_worker is not None \
                 and self.lbl_testmode.text().startswith("RUNNING"):
             self.test_worker.emergency_stop()
-        if i == PAGE["verdict"] and hasattr(self, "txt_notes"):
+        if self.stack.currentIndex() == PAGE["suspects"] and i != PAGE["suspects"] and hasattr(self, "txt_notes"):
+            self.session.set("chat_notes", self.txt_notes.toPlainText().strip())
+            self._collect_ticks()
+        if i == PAGE["suspects"] and hasattr(self, "txt_notes"):
             self.txt_notes.setPlainText(self.session.get("chat_notes"))
+            self._load_suspects()
+        if i == PAGE["verdict"] and hasattr(self, "txt_notes"):
             verdict = self.session.get("final_verdict")
             if verdict and self.tabs_verdict.count() == 1 and not self.txt_verdict.toPlainText().strip():
                 self._say(self.txt_verdict, verdict)
@@ -409,6 +418,9 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
             self.lbl_llm.setText("a test is running: STOP it first (TESTS screen)")
             self.lbl_llm.setStyleSheet(BUSY)
             return True
+        if self.worker is not None and self.worker.isRunning() and self.worker is getattr(self, "_brief_worker", None):
+            self.act_stop()
+            self.worker.wait(5000)
         if self.worker is not None and self.worker.isRunning():
             self.lbl_llm.setText("busy: wait for the current answer, or press STOP")
             self.lbl_llm.setStyleSheet(BUSY)
