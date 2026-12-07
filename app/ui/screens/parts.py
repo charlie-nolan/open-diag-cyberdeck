@@ -296,7 +296,8 @@ class RepairPartsScreen:
             img = QLabel()
             img.setPixmap(QPixmap(path))
             add(img)
-            cap = QLabel(f"Row52: every {make} {span} near {zip_code}. Look for the cars below.")
+            where = f"near {zip_code}" if zip_code else "(no home_zip set: enter your ZIP on Row52)"
+            cap = QLabel(f"Row52: every {make} {span} {where}. Look for the cars below.")
             cap.setWordWrap(True)
             cap.setStyleSheet("font-size: 16px;")
             add(cap)

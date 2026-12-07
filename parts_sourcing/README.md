@@ -3,25 +3,26 @@
 Two things for the deck, both offline once set up:
 
 1. **QR sourcing links.** Give it an OEM part number and it builds one link per source (Subaru dealer, RockAuto, O'Reilly, NAPA, AutoZone, eBay, car-part.com) and draws QR codes for them. Your phone shows the live price, so the deck never scrapes prices. This is the three-tier idea from your Gemini chats (new OEM, aftermarket, used).
-2. **Pick-and-pull interchange.** For the same part number it works out which Subarus carry it (from the Operation CHARM parts pages in `kb/subaru.db`), then counts the matching cars currently set at each Pick-n-Pull near you.
+2. **Pick-and-pull interchange.** For the same part number it works out which Subarus carry it (from the Operation CHARM parts pages in `kb/subaru.db`), then counts the matching cars currently set at each yard near you.
 
-## Example yards
+## Your area
 
-| Yard | Where | Online stock |
-|---|---|---|
-| Pick-n-Pull Springfield | Springfield | Yes, via Row52, with VIN, row and date set |
-| Pick-n-Pull Fairview | Fairview | Yes, via Row52 |
-| Pick-n-Pull Riverside | Riverside | Yes, via Row52 |
-| Pick-n-Pull Greenville | Greenville | Yes, via Row52 |
-| Example Auto & Metals | Lakeview | Has a "Parts Search" page (JavaScript), not read yet |
-| Example U-Pull | Hillcrest | Its inventory goes through car-part.com (pulled parts, not cars) |
-| Example Pull-A-Part | Oak Ridge | Its site lists test rows only, so call them |
+Nothing in the repo knows where you are. Put your ZIP (and, if you use it, your mailbox) in
+`parts_sourcing/parts_sourcing/sourcing.local.json`, which git ignores; any key there overrides `sourcing.json`:
+
+```
+cp parts_sourcing/parts_sourcing/sourcing.local.example.json parts_sourcing/parts_sourcing/sourcing.local.json
+```
+
+With no `home_zip`, Row52 links leave the ZIP blank for you to fill in on Row52. Any self-service yard works: Row52
+lists Pick-n-Pull yards with VIN, row and date set; other yards' sites vary (some go through car-part.com, some only
+by phone), so paste or type their cars in as below.
 
 **Your own list (how yard counts work now):** browse Row52 or Pick-n-Pull yourself (filter Make = Subaru per yard), select the results, copy, and paste them in:
 
 ```
 xclip -o | python3 -m parts_sourcing.yard_paste - --yard "PICK-n-PULL Springfield" --full     # or a saved .txt file
-python3 -m parts_sourcing.yard_paste yard.txt --dry-run                              # just show what it read
+python3 -m parts_sourcing.yard_paste yard.txt --dry-run                                     # just show what it read
 ```
 
 `--full` means "this is everything at that yard right now", so cars missing from it drop out. Without `--full`, cars are only added. Any car that hasn't been confirmed by a full list stops counting 45 days after it was set. Hand-typed lines like `2004 Subaru Forester row 12` work too. VINs are decoded through NHTSA's public vPIC API to get the engine. Row52 alert emails feed the same list:
@@ -31,11 +32,11 @@ python3 -m parts_sourcing.alert_mail --file alert.txt --dry-run    # a pasted or
 python3 -m parts_sourcing.alert_mail                               # your mailbox, Row52 alerts from the last 60 days
 ```
 
-For the mailbox, turn on IMAP in Gmail, make an app password, save it in `~/.config/subaru_cyberdeck/mail_app_password` (`chmod 600`), and put your address in `sourcing.json` under `alert_mail.user`. Emails are opened read-only and each is used once. Alert cars have no VIN, so the model and year decide the engine.
+For the mailbox, turn on IMAP in Gmail, make an app password, save it in `~/.config/subaru_cyberdeck/mail_app_password` (`chmod 600`), and put your address in `sourcing.local.json` under `alert_mail.user`. Emails are opened read-only and each is used once. Alert cars have no VIN, so the model and year decide the engine.
 
 **Automatic crawl is off:** Row52's Terms ([row52.com/About/Terms](https://row52.com/About/Terms)) forbid robots and scrapers, so `yard_sync.py` refuses to run until `row52_crawl_allowed` is set in `sourcing.json`. Only set it if Row52 gives written permission. Until then the sheet carries a Row52 QR code you open yourself, plus the fit list of models, years and engines to look for.
 
-When allowed, `yard_sync.py` searches Row52 by ZIP and radius (default 12345, 100 miles), so it finds whichever Pick-n-Pull yards are in range by itself. The 100-mile radius returned about 2,650 cars on Oct 16.
+When allowed, `yard_sync.py` searches Row52 by your `home_zip` and `yard_radius_miles` (or `--zip` / `--miles`), so it finds whichever Pick-n-Pull yards are in range by itself.
 
 ## Junkyard price quote
 

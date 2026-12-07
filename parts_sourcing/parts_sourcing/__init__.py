@@ -20,7 +20,7 @@ def sourcing(part_number, name=None, price=None, cfg=None):
     yards_db = os.path.expanduser(cfg["yards_db"])
     pn = normalize_pn(part_number)
     ic = interchange.lookup(kb_db, pn)
-    links = qr.links_for(pn, cfg.get("home_zip", "12345"))
+    links = qr.links_for(pn, cfg.get("home_zip", ""))
     rep = yards.report(yards_db, kb_db, ic) if os.path.exists(yards_db) else None
     if not name and ic.numbers.get(pn):
         name = ic.numbers[pn]
