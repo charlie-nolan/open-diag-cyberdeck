@@ -169,20 +169,79 @@ def validate_sop(answer, prompt):
     return True, "ok"
 
 
+def _resolve_model_year(db_path, hint):
+    """Resolve canonical (model, year) from vehicle table using a free-text vehicle hint."""
+    yr = None
+    ym = re.search(r"\b(19[89]\d|20[0-2]\d)\b", hint or "")
+    if ym:
+        yr = int(ym.group(1))
+    low = f" {hint or ''} ".lower()
+    mod = None
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        models = [r[0] for r in con.execute("SELECT DISTINCT model FROM vehicle WHERE model IS NOT NULL AND model != ''")]
+        con.close()
+        models.sort(key=len, reverse=True)
+        for m in models:
+            if len(m) >= 2 and re.search(rf"(?<![a-z0-9]){re.escape(m.lower())}(?![a-z0-9])", low):
+                mod = m
+                break
+    except Exception:
+        pass
+    return mod, yr
+
+
 def safe_kb_ctx(make, model_hint, codes, query_text):
     db_path = os.path.join(KB_DIR, f"{make}.db")
     if not make or not os.path.isfile(db_path):
         return ""
+    mod, yr = _resolve_model_year(db_path, model_hint)
+    if is_holdout(make, f"{yr or ''} {mod or ''} {model_hint or ''}"):
+        return ""
     try:
-        ret = Retriever(db_path)
+        ret = Retriever(db_path, model=mod, year=yr)
         try:
-            q = " ".join(codes) + " " + (query_text or "")
-            ctx = ret.context_for(q.strip(), model=model_hint or None, max_chars=2600)
+            q = " ".join(codes or []) + " " + (query_text or "")
+            ctx = ret.context_for(q.strip(), budget=2600)
             return (ctx or "").strip()
         finally:
-            ret.close()
-    except Exception:
+            ret.db.close()
+    except Exception as exc:
+        print(f"  [kb_ctx err] {make} ({model_hint}): {exc}", flush=True)
         return ""
+
+
+_NOISY_THREAD_RE = re.compile(
+    r"\b(whp|awhp|rwhp|dyno|forged internals|closed deck|build thread|bought .* good deal|"
+    r"just bought|parting out|sold my|scrapped|totaled|junkyard bound|lol|meme)\b",
+    re.I,
+)
+
+
+def _is_clean_diagnostic_thread(title, fix, syms):
+    blob = f"{title or ''} {fix or ''} {syms or ''}"
+    if _NOISY_THREAD_RE.search(blob):
+        return False
+    if not syms or len((fix or "").strip()) < 15:
+        return False
+    return True
+
+
+def _extract_case_field(case_text, label):
+    m = re.search(rf"(?im)^{re.escape(label)}\s*:\s*(.*)$", case_text or "")
+    val = (m.group(1) or "").strip() if m else ""
+    return "" if val.lower() in ("(none)", "none") else val
+
+
+def _teacher_sys_with_ref(base_sys, ref_note):
+    if not ref_note:
+        return base_sys
+    return (
+        base_sys
+        + "\n\n[INTERNAL GRADING REFERENCE — NEVER quote directly or copy blindly; use ONLY to verify "
+        + "physical plausibility while keeping every factual claim, rank, and test grounded STRICTLY in "
+        + f"CASE and FSM & KNOWLEDGE DATA in the prompt]: {ref_note[:400]}"
+    )
 
 
 def write_jsonl(path, rows):
@@ -243,40 +302,56 @@ def build_youtube_pack(teacher, rng, limit=0):
         if not ext.get("tests_and_findings"):
             continue
 
-        veh = (ext.get("vehicle") or f"{(make or '').title()} vehicle").strip()
+        def _as_str(v, default=""):
+            if v is None:
+                return default
+            if isinstance(v, list):
+                return ", ".join(str(x).strip() for x in v if x is not None and str(x).strip()) or default
+            if isinstance(v, dict):
+                return ", ".join(f"{k}: {val}" for k, val in v.items() if val is not None) or default
+            return str(v).strip() or default
+
+        veh = _as_str(ext.get("vehicle"), f"{(make or '').title()} vehicle")
         if is_holdout(make, veh):
             continue
-        dtcs = [c.upper().strip() for c in (ext.get("dtcs") or []) if re.match(r"^[PBCUV][0-3][0-9A-F]{3}$", str(c).upper().strip())]
-        syms = (ext.get("symptoms") or title or "").strip()
-        ruled = (ext.get("ruled_out") or "").strip()
-        live_str = (ext.get("live_data") or "").strip()
-        findings = (ext.get("tests_and_findings") or "").strip()
+        raw_dtcs = ext.get("dtcs") or []
+        if isinstance(raw_dtcs, str):
+            raw_dtcs = re.findall(r"[PBCUV][0-3][0-9A-F]{3}", raw_dtcs.upper())
+        dtcs = [str(c).upper().strip() for c in raw_dtcs if re.match(r"^[PBCUV][0-3][0-9A-F]{3}$", str(c).upper().strip())]
+        syms = _as_str(ext.get("symptoms"), title or "")
+        ruled = _as_str(ext.get("ruled_out"), "")
+        live_str = _as_str(ext.get("live_data"), "")
+        findings = _as_str(ext.get("tests_and_findings"), "")
 
         kb_ctx = safe_kb_ctx(make, veh, dtcs, syms)
-        comm_block = f"[COMMUNITY REPORTS — Verified Shop Diagnostic Case ({ch})]\n{findings}"
-        full_ctx = f"{kb_ctx}\n\n{comm_block}".strip() if kb_ctx else comm_block
+        if not kb_ctx:
+            continue
+        comm_hint = f"[COMMUNITY REPORTS — Shop Observations ({ch})]\nSymptoms/Context: {syms}."
+        full_ctx = f"{kb_ctx}\n\n{comm_hint}".strip()
 
         case_text = bdd.build_case_text(veh, dtcs, live_str, syms, ruled_out=ruled)
-        case_dict = {"dtcs": dtcs, "ruled_out": ruled, "vehicle": veh}
+        case_dict = {"dtcs": dtcs, "ruled_out": ruled, "history": "", "vehicle": veh}
 
         p_deep = P.verdict_pass1_prompt("", case_text, full_ctx, most=3, flagged=False, gate=False)
-        ans_d = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_deep}], temperature=0.2, num_predict=920, num_ctx=4096)
+        ans_d = bdd.ollama_chat(teacher, _teacher_sys_with_ref(P.DEEP_SYSTEM, findings), [{"role": "user", "content": p_deep}], temperature=0.2, num_predict=920, num_ctx=4096)
         ok_d, why_d = bdd.validate_verdict(ans_d, p_deep, case_dict, expect_stop=False)
         if ok_d:
             deep_out.append({
                 "source": "youtube_deep", "vid": vid, "make": make,
                 "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_deep}, {"role": "assistant", "content": ans_d.strip()}],
             })
+            write_jsonl(out_d_p, deep_out)
 
         q = rng.choice(bdd.CHAT_FOLLOWUPS if dtcs else NOCODE_FOLLOWUPS)
         p_fast = P.chat_prompt(case_text, full_ctx, q)
-        ans_f = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_fast}], temperature=0.25, num_predict=360, num_ctx=4096)
+        ans_f = bdd.ollama_chat(teacher, _teacher_sys_with_ref(P.FAST_SYSTEM, findings), [{"role": "user", "content": p_fast}], temperature=0.25, num_predict=360, num_ctx=4096)
         ok_f, why_f = validate_chat_v2(ans_f, p_fast)
         if ok_f:
             fast_out.append({
                 "source": "youtube_fast", "vid": vid, "make": make,
                 "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_fast}, {"role": "assistant", "content": ans_f.strip()}],
             })
+            write_jsonl(out_f_p, fast_out)
         print(f"  [YT {idx}/{len(rows)}] {vid} ({(ch or '')[:18]} | {make}) -> d={why_d} f={why_f}", flush=True)
 
     write_jsonl(out_d_p, deep_out)
@@ -318,26 +393,26 @@ def build_nocode_pack(teacher, rng, per_make=7):
             syms = [f"{s[0]} ({s[1]})" if s[1] else s[0] for s in conn.execute("SELECT symptom, condition FROM comm_symptom WHERE thread_id=? LIMIT 5", (tid,)) if s[0]]
             tests = [f"{x[0]} [{x[1] or 'check'}] -> {x[2] or x[3] or ''}".strip() for x in conn.execute("SELECT test, tool, result, status FROM comm_test WHERE thread_id=? LIMIT 4", (tid,)) if x[0]]
             ruled = [r[0] for r in conn.execute("SELECT component FROM comm_ruled_out WHERE thread_id=? LIMIT 4", (tid,)) if r[0]]
-            if not syms:
+            sym_str, ruled_str = "; ".join(syms), ", ".join(ruled)
+            if not _is_clean_diagnostic_thread(title, fix, sym_str):
                 continue
             veh = " ".join(str(x) for x in (year, make.replace("_", " ").title(), model, engine) if x).strip()
-            sym_str, ruled_str = "; ".join(syms), ", ".join(ruled)
-            kb_ctx = safe_kb_ctx(make, model or "", [], sym_str)
-            comm_lines = [f"[COMMUNITY REPORTS — Confirmed No-Code Fix ({veh})]", f"Reported symptoms: {sym_str}"]
+            kb_ctx = safe_kb_ctx(make, f"{year or ''} {model or ''}", [], sym_str)
+            if not kb_ctx:
+                continue
+            comm_lines = ["[COMMUNITY REPORTS — Cross-Car Owner Observations (supporting hints only)]", f"Reported symptoms: {sym_str}"]
             if tests:
                 comm_lines.append("Diagnostic checks: " + "; ".join(tests))
-            if ruled:
-                comm_lines.append("Ruled out: " + ruled_str)
-            comm_lines.append(f"Confirmed root cause / fix ({comp or 'verified'}): {fix}")
-            if oq:
-                comm_lines.append(f"Owner report: {oq[:220]}")
-            full_ctx = f"{kb_ctx}\n\n" + "\n".join(comm_lines) if kb_ctx else "\n".join(comm_lines)
+            if comp and not _NOISY_THREAD_RE.search(comp):
+                comm_lines.append(f"Area reported in similar cases: {comp}")
+            full_ctx = f"{kb_ctx}\n\n" + "\n".join(comm_lines)
             case_text = bdd.build_case_text(veh, [], "", sym_str, ruled_out=ruled_str)
-            case_dict = {"dtcs": [], "ruled_out": ruled_str, "vehicle": veh}
+            case_dict = {"dtcs": [], "ruled_out": ruled_str, "history": "", "vehicle": veh}
+            ref = f"Comp={comp}; Fix={fix}"
 
             if got_d < per_make:
                 p_deep = P.verdict_pass1_prompt("", case_text, full_ctx, most=3, flagged=False, gate=False)
-                ans_d = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_deep}], temperature=0.2, num_predict=920, num_ctx=4096)
+                ans_d = bdd.ollama_chat(teacher, _teacher_sys_with_ref(P.DEEP_SYSTEM, ref), [{"role": "user", "content": p_deep}], temperature=0.2, num_predict=920, num_ctx=4096)
                 ok_d, _ = bdd.validate_verdict(ans_d, p_deep, case_dict, expect_stop=False)
                 if ok_d:
                     deep_out.append({
@@ -345,9 +420,11 @@ def build_nocode_pack(teacher, rng, per_make=7):
                         "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_deep}, {"role": "assistant", "content": ans_d.strip()}],
                     })
                     got_d += 1
+                    if len(deep_out) % 10 == 0:
+                        write_jsonl(out_d_p, deep_out)
             if got_f < per_make:
                 p_fast = P.chat_prompt(case_text, full_ctx, rng.choice(NOCODE_FOLLOWUPS))
-                ans_f = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_fast}], temperature=0.25, num_predict=360, num_ctx=4096)
+                ans_f = bdd.ollama_chat(teacher, _teacher_sys_with_ref(P.FAST_SYSTEM, ref), [{"role": "user", "content": p_fast}], temperature=0.25, num_predict=360, num_ctx=4096)
                 ok_f, _ = validate_chat_v2(ans_f, p_fast)
                 if ok_f:
                     fast_out.append({
@@ -355,6 +432,8 @@ def build_nocode_pack(teacher, rng, per_make=7):
                         "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_fast}, {"role": "assistant", "content": ans_f.strip()}],
                     })
                     got_f += 1
+                    if len(fast_out) % 10 == 0:
+                        write_jsonl(out_f_p, fast_out)
         conn.close()
         print(f"  [NO-CODE {make:14s}] d={got_d} f={got_f}", flush=True)
 
@@ -397,8 +476,11 @@ def build_stackexchange_pack(teacher, rng, target_d=120, target_f=150):
             break
         dtcs = sorted(set(re.findall(r"\b[PBCUV][0-3][0-9A-F]{3}\b", f"{title} {qb}".upper())))[:4]
         case_text = bdd.build_case_text("Vehicle described in owner notes", dtcs, "", f"{title}. {qb[:460]}")
-        ctx = f"[COMMUNITY REPORTS — Peer-Reviewed Master Tech Answer (StackExchange +{score}, {tags})]\n{ab}"
-        case_dict = {"dtcs": dtcs, "ruled_out": "", "vehicle": "Vehicle described in owner notes"}
+        mk_hit = next((m for m in bdd.ALL_MAKES if re.search(rf"\b{m.replace('_', '[ _]')}\b", f"{title} {qb}", re.I)), "")
+        kb_ctx = safe_kb_ctx(mk_hit, f"{title} {qb[:180]}", dtcs, title) if mk_hit else ""
+        se_note = f"[COMMUNITY REPORTS — Peer Diagnostic Discussion ({tags}, +{score})]\n{ab[:1100]}"
+        ctx = f"{kb_ctx}\n\n{se_note}".strip() if kb_ctx else se_note
+        case_dict = {"dtcs": dtcs, "ruled_out": "", "history": "", "vehicle": "Vehicle described in owner notes"}
 
         if len(deep_out) < target_d:
             p_d = P.verdict_pass1_prompt("", case_text, ctx, most=3, flagged=False, gate=False)
@@ -409,6 +491,8 @@ def build_stackexchange_pack(teacher, rng, target_d=120, target_f=150):
                     "source": "se_deep", "qid": qid,
                     "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_d}, {"role": "assistant", "content": ans_d.strip()}],
                 })
+                if len(deep_out) % 10 == 0:
+                    write_jsonl(out_d_p, deep_out)
         if len(fast_out) < target_f:
             p_f = P.chat_prompt(case_text, ctx, rng.choice(bdd.CHAT_FOLLOWUPS if dtcs else NOCODE_FOLLOWUPS))
             ans_f = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_f}], temperature=0.25, num_predict=360, num_ctx=4096)
@@ -418,6 +502,8 @@ def build_stackexchange_pack(teacher, rng, target_d=120, target_f=150):
                     "source": "se_fast", "qid": qid,
                     "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_f}, {"role": "assistant", "content": ans_f.strip()}],
                 })
+                if len(fast_out) % 10 == 0:
+                    write_jsonl(out_f_p, fast_out)
         if idx % 25 == 0:
             print(f"  [SE {idx}/{len(pool)}] d={len(deep_out)}/{target_d} f={len(fast_out)}/{target_f}", flush=True)
 
@@ -434,18 +520,28 @@ def build_debate_wildcard_handoff_pack(teacher, rng, v1_deep, target_debate=120,
 
     cases = []
     for r in v1_deep:
+        meta = r.get("meta") or {}
+        if meta.get("task") in ("needs_more_data", "verdict_pass2"):
+            continue
         u = r["messages"][1]["content"]
+        a_txt = (r["messages"][2]["content"] or "").strip() if len(r["messages"]) >= 3 else ""
+        if "DATA CHECK" in u or "NEEDS MORE DATA" in a_txt or "COOLANT_TEMP=-40" in u or "ECT -40 C" in u:
+            continue
         m = re.search(r"CASE:\n(.*?)\n\nFSM DATA:\n(.*?)\n\n(?:Write a ranked|YOUR FIRST-PASS)", u, re.S)
         if m:
-            cases.append((m.group(1).strip(), m.group(2).strip()))
+            cases.append((m.group(1).strip(), m.group(2).strip(), a_txt))
     rng.shuffle(cases)
     out = []
     n_deb = n_wild = n_steps = n_hand = 0
 
-    print(f"\n=== [4/6] Building /debate, /wildcard, verdict_steps & handoff modes (pool={len(cases)}) ===", flush=True)
-    for idx, (case_text, ctx) in enumerate(cases, 1):
+    print(f"\n=== [4/6] Building /debate, /wildcard, verdict_steps & Pass-2 handoffs (pool={len(cases)}) ===", flush=True)
+    for idx, (case_text, ctx, plan1_ref) in enumerate(cases, 1):
         if n_deb >= target_debate and n_wild >= target_wild and n_steps >= target_steps and n_hand >= target_handoff:
             break
+        ruled_in = _extract_case_field(case_text, "Verified good / ruled out")
+        hist_in = _extract_case_field(case_text, "History")
+        dtcs = re.findall(r"\b[PBCUV][0-3][0-9A-F]{3}\b", case_text.upper())
+        case_dict = {"dtcs": dtcs, "ruled_out": ruled_in, "history": hist_in, "vehicle": _extract_case_field(case_text, "Vehicle")}
 
         deb_ans = ""
         if n_deb < target_debate:
@@ -474,17 +570,17 @@ def build_debate_wildcard_handoff_pack(teacher, rng, v1_deep, target_debate=120,
                 })
                 n_wild += 1
 
-        if n_hand < target_handoff and (deb_ans or wild_ans):
-            extra = ""
+        if n_hand < target_handoff and (deb_ans or wild_ans) and plan1_ref:
+            op_parts = []
             if deb_ans:
-                extra += "\nSaved debate (competing explanations weighed, unresolved):\n" + deb_ans[:900]
+                op_parts.append("Saved debate (competing explanations weighed, unresolved): " + deb_ans[:900])
             if wild_ans:
-                extra += "\nSaved wildcard ideas (long shots; unproven, weigh against the evidence):\n" + wild_ans[:900]
-            h_case = case_text + extra
-            dtcs = re.findall(r"\b[PBCUV][0-3][0-9A-F]{3}\b", case_text.upper())
-            p_h = P.verdict_pass1_prompt("", h_case, ctx, most=3, flagged=False, gate=False)
+                op_parts.append("Saved wildcard ideas (long shots the mechanic wanted kept): " + wild_ans[:900])
+            opinions = "\n".join(op_parts)
+            fmt = P.verdict_format_block(maint=False)
+            p_h = P.verdict_pass2_prompt("", case_text, ctx[:2600], plan1_ref, opinions, fmt)
             ans_h = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_h}], temperature=0.15, num_predict=920, num_ctx=4096)
-            ok_h, _ = bdd.validate_verdict(ans_h, p_h, {"dtcs": dtcs, "ruled_out": "", "vehicle": ""}, expect_stop=False)
+            ok_h, _ = bdd.validate_verdict(ans_h, p_h, case_dict, expect_stop=False, expect_opinion=True)
             if ok_h:
                 out.append({
                     "source": "verdict_handoff",
@@ -501,16 +597,33 @@ def build_debate_wildcard_handoff_pack(teacher, rng, v1_deep, target_debate=120,
                     "source": "verdict_steps_cand",
                     "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_cand}, {"role": "assistant", "content": ans_c.strip()}],
                 })
-                p_chk = VS.check_prompt("", case_text, ctx, cands[0])
-                ans_chk = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_chk}], temperature=0.1, num_predict=260, num_ctx=4096)
-                parsed = VS.parse_check(ans_chk)
-                if parsed.get("parsed") and not faithfulness.check(ans_chk, p_chk)[0]:
-                    out.append({
-                        "source": "verdict_steps_check",
-                        "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_chk}, {"role": "assistant", "content": ans_chk.strip()}],
-                    })
+                checked = []
+                for c_item in cands[:2]:
+                    p_chk = VS.check_prompt("", case_text, ctx, c_item)
+                    ans_chk = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_chk}], temperature=0.1, num_predict=260, num_ctx=4096)
+                    parsed = VS.parse_check(ans_chk)
+                    if parsed.get("parsed") and not faithfulness.check(ans_chk, p_chk)[0]:
+                        c_upd = dict(c_item)
+                        c_upd.update(parsed)
+                        checked.append(c_upd)
+                        if len(checked) == 1:
+                            out.append({
+                                "source": "verdict_steps_check",
+                                "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_chk}, {"role": "assistant", "content": ans_chk.strip()}],
+                            })
+                if checked:
+                    ranked = VS.rank(VS.case_against(checked, {"ruled_out": ruled_in, "history": hist_in}))
+                    p_w = VS.write_prompt("", case_text, ctx, ranked, P.verdict_format_block(maint=False), most=3)
+                    ans_w = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_w}], temperature=0.15, num_predict=920, num_ctx=4096)
+                    if bdd.validate_verdict(ans_w, p_w, case_dict, expect_stop=False)[0]:
+                        out.append({
+                            "source": "verdict_steps_write",
+                            "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_w}, {"role": "assistant", "content": ans_w.strip()}],
+                        })
                 n_steps += 1
 
+        if idx % 10 == 0 and out:
+            write_jsonl(out_p, out)
         if idx % 20 == 0:
             print(f"  [MODES {idx}/{len(cases)}] debate={n_deb}/{target_debate} wild={n_wild}/{target_wild} steps={n_steps}/{target_steps} handoff={n_hand}/{target_handoff}", flush=True)
 
@@ -542,23 +655,34 @@ def build_sop_pack(teacher, rng, target_sop=90):
         if not os.path.isfile(dbp):
             continue
         try:
-            ret = Retriever(dbp)
+            con_v = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)
+            vrows = [
+                r for r in con_v.execute(
+                    "SELECT model, year FROM vehicle WHERE model IS NOT NULL AND model != '' "
+                    "AND year BETWEEN 1998 AND 2016 ORDER BY random()"
+                )
+                if not is_holdout(make, f"{r[1]} {r[0]}")
+            ]
+            con_v.close()
+            mod, yr = (vrows[0][0], vrows[0][1]) if vrows else (None, None)
+            ret = Retriever(dbp, model=mod, year=yr)
         except Exception:
             continue
         try:
             rng.shuffle(jobs)
             got_m = 0
+            car_tag = f"{yr or ''} {make.replace('_',' ').title()} {mod or ''}".strip()
             for job in jobs:
                 if got_m >= 4 or len(out) >= target_sop:
                     break
-                hits = ret.search_fsm(f"{job} removal installation", limit=3) if hasattr(ret, "search_fsm") else []
+                hits = ret.search_fsm(f"{job} removal installation", k=3, chars=900) if hasattr(ret, "search_fsm") else []
                 if not hits:
                     continue
-                fsm_texts = [f"[FSM: {h.get('title','')}]\n{(h.get('body') or h.get('text') or '')[:850]}" for h in hits[:3] if not is_holdout(make, str(h))]
+                fsm_texts = [h[:900] for h in hits[:3] if isinstance(h, str) and not is_holdout(make, h)]
                 if not fsm_texts:
                     continue
                 specs = (ret.specs(job, limit=12) if hasattr(ret, "specs") else [])[:10]
-                p_sop = P.sop_prompt(f"{make.replace('_',' ').title()} — {job}", fsm_texts, specs)
+                p_sop = P.sop_prompt(f"{car_tag} — {job}", fsm_texts, specs)
                 ans = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_sop}], temperature=0.15, num_predict=920, num_ctx=4096)
                 ok, _ = validate_sop(ans, p_sop)
                 if ok:
@@ -567,8 +691,10 @@ def build_sop_pack(teacher, rng, target_sop=90):
                         "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_sop}, {"role": "assistant", "content": ans.strip()}],
                     })
                     got_m += 1
+                    if len(out) % 10 == 0:
+                        write_jsonl(out_p, out)
         finally:
-            ret.close()
+            ret.db.close()
         print(f"  [SOP {make:14s}] total={len(out)}/{target_sop}", flush=True)
 
     write_jsonl(out_p, out)
@@ -681,15 +807,44 @@ def build_field_curveballs_pack(teacher, rng, v1_fast, target_q=50, target_pivot
                 "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p}, {"role": "assistant", "content": ans.strip()}],
             })
             got_p += 1
+            if len(out) % 10 == 0:
+                write_jsonl(out_p, out)
     print(f"  [FIELD CURVEBALLS] total={len(out)} (quick_q={len(out)-got_p}, pivots={got_p})", flush=True)
     write_jsonl(out_p, out)
     return out
 
 
+def _is_inverted_rich_row(r):
+    ms = r.get("messages") or []
+    if len(ms) < 3:
+        return False
+    u = ms[1].get("content") or ""
+    a = (ms[2].get("content") or "").lower()
+    has_neg_trim = bool(re.search(r"(?:LONG_FUEL_TRIM_1|SHORT_FUEL_TRIM_1|LTFT1|STFT1)[= ]-\d", u))
+    if has_neg_trim and ("vacuum leak" in a or re.search(r"\bsees lean\b|\blean condition\b|\bunmetered air\b", a)):
+        return True
+    return False
+
+
+def _dedup_cards(ctx_t):
+    parts = [p.strip() for p in (ctx_t or "").split("\n\n") if p.strip()]
+    seen, kept = set(), []
+    for p in parts:
+        sig = p[:160]
+        if p.startswith("[DIAGNOSTIC CARD") and sig in seen:
+            continue
+        seen.add(sig)
+        kept.append(p)
+    return "\n\n".join(kept)
+
+
 def reformat_v1_deep(rows):
-    """Align existing sft_deep system and user prompt wrappers with app/ui/prompts.py."""
-    out = []
+    """Upgrade existing sft_deep system and user prompt wrappers to app/ui/prompts.py and purge inverted rich_idle rows."""
+    out, purged = [], 0
     for r in rows:
+        if _is_inverted_rich_row(r):
+            purged += 1
+            continue
         m = [dict(x) for x in r["messages"]]
         if len(m) < 3:
             continue
@@ -697,24 +852,38 @@ def reformat_v1_deep(rows):
         u = m[1]["content"]
         m1 = re.match(r"(?s)^(.*?)CASE:\n(.*?)\n\nFSM DATA:\n(.*?)\n\nWrite a ranked work plan for this car\.(.*)$", u)
         if m1:
-            top, case_t, ctx_t, tail = m1.group(1), m1.group(2), m1.group(3), m1.group(4)
+            top, case_t, ctx_t, tail = m1.group(1), m1.group(2), _dedup_cards(m1.group(3)), m1.group(4)
             flagged = top.startswith("DATA CHECK")
             gate = "NEEDS MORE DATA:" in tail
             maint = "=== ALSO DO: maintenance ===" in tail
             m[1]["content"] = P.verdict_pass1_prompt(top, case_t, ctx_t, most=3, flagged=flagged, gate=gate, maint=maint)
         else:
-            u2 = u.replace("Keep each issue under 120 words.", "Keep each issue under 130 words.")
-            m[1]["content"] = u2
+            m2 = re.match(
+                r"(?s)^(.*?)CASE:\n(.*?)\n\nFSM DATA \(the pages your first pass used\):\n(.*?)\n\n"
+                r"YOUR FIRST-PASS PLAN .*?:\n(.*?)\n\nOPINIONS LEFT OUT OF THE FIRST PASS .*?:\n(.*?)\n\nFor each opinion",
+                u,
+            )
+            if m2:
+                top, case_t, ctx_t, plan1, ops = m2.group(1), m2.group(2), _dedup_cards(m2.group(3)), m2.group(4), m2.group(5)
+                fmt = P.verdict_format_block(maint="=== ALSO DO: maintenance ===" in u)
+                m[1]["content"] = P.verdict_pass2_prompt(top, case_t, ctx_t, plan1, ops, fmt)
+            else:
+                m[1]["content"] = u.replace("Keep each issue under 120 words.", "Keep each issue under 130 words.")
         nr = dict(r)
         nr["messages"] = m
         out.append(nr)
+    if purged:
+        print(f"  [reformat_v1_deep] Purged {purged} inverted-physics rich_idle rows", flush=True)
     return out
 
 
 def reformat_v1_fast(rows):
-    """Align existing sft_fast system and user prompt wrappers with prompts.chat_prompt()."""
-    out = []
+    """Upgrade existing sft_fast system and user prompt wrappers to deduplicated prompts.chat_prompt() and purge inverted rows."""
+    out, purged = [], 0
     for r in rows:
+        if _is_inverted_rich_row(r):
+            purged += 1
+            continue
         m = [dict(x) for x in r["messages"]]
         if len(m) < 3:
             continue
@@ -723,13 +892,15 @@ def reformat_v1_fast(rows):
         mf = re.match(r"(?s)^(.*?)CASE:\n(.*?)\n\nFSM DATA[^\n]*:\n(.*?)\n\n(?:CONVERSATION SO FAR:\n(.*?)\n\n)?Mechanic:\s*(.*?)\n\(", u)
         if mf:
             dc = mf.group(1).strip()
-            case_t, ctx_t = mf.group(2).strip(), mf.group(3).strip()
+            case_t, ctx_t = mf.group(2).strip(), _dedup_cards(mf.group(3).strip())
             hist = [ln for ln in (mf.group(4) or "").splitlines() if ln.strip()]
             msg = mf.group(5).strip()
             m[1]["content"] = P.chat_prompt(case_t, ctx_t, msg, hist_lines=hist or None, dc=dc)
         nr = dict(r)
         nr["messages"] = m
         out.append(nr)
+    if purged:
+        print(f"  [reformat_v1_fast] Purged {purged} inverted-physics rich_idle rows", flush=True)
     return out
 
 
@@ -850,26 +1021,35 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
     for idx, ((pname, dtcs, syms, samples, physics_note), (make, veh)) in enumerate(combos, 1):
         if n_v >= target_deep and len(fast_out) >= target_fast and n_deb >= target_debate:
             break
+        t_scale = rng.uniform(0.75, 1.35)
         jittered = []
         for t, c_str, live_s in samples:
-            j_s = re.sub(
-                r"([SL]TFT1 )([+-]?\d+\.\d+)",
-                lambda m: f"{m.group(1)}{float(m.group(2)) + rng.uniform(-0.8, 0.8):.1f}",
-                live_s,
-            )
-            j_s = re.sub(
-                r"\b(RPM|LOAD|ECT|MAF|MAP) (\d+(?:\.\d+)?)",
-                lambda m: f"{m.group(1)} {float(m.group(2)) * rng.uniform(0.96, 1.04):.{1 if '.' in m.group(2) else 0}f}",
-                j_s,
-            )
-            jittered.append((t, c_str, j_s))
-        drv_txt = live_data.drive_summary(jittered, max_rows=10, max_chars=1800)
+            jt = int(t * t_scale)
+            j_s = re.sub(r"([SL]TFT1 )([+-]?\d+\.\d+)", lambda m: f"{m.group(1)}{float(m.group(2)) + rng.uniform(-1.5, 1.5):.1f}", live_s)
+            j_s = re.sub(r"(RPM )(\d+)", lambda m: f"{m.group(1)}{max(550, int(int(m.group(2)) + rng.randint(-60, 60)))}", j_s)
+            j_s = re.sub(r"(ECT )(\d+)", lambda m: f"{m.group(1)}{int(int(m.group(2)) + rng.randint(-3, 3))}", j_s)
+            j_s = re.sub(r"(MAP )(\d+)", lambda m: f"{m.group(1)}{max(20, int(int(m.group(2)) + rng.randint(-3, 3)))}", j_s)
+            j_s = re.sub(r"(MAF )(\d+\.\d+)", lambda m: f"{m.group(1)}{max(1.0, float(m.group(2)) * rng.uniform(0.90, 1.12)):.1f}", j_s)
+            j_s = re.sub(r"(LOAD )(\d+)", lambda m: f"{m.group(1)}{min(99, max(12, int(int(m.group(2)) + rng.randint(-4, 4))))}", j_s)
+            j_s = re.sub(r"(VOLTS )(\d+\.\d+)", lambda m: f"{m.group(1)}{float(m.group(2)) + rng.uniform(-0.15, 0.15):.1f}", j_s)
+            jittered.append((jt, c_str, j_s))
+        use_deck = (idx % 2 == 1)
+        drv_txt = live_data.drive_summary(
+            jittered,
+            max_rows=6 if use_deck else 18,
+            max_chars=1100 if use_deck else 2800,
+        )
         if not drv_txt:
             continue
-        case_text = bdd.build_case_text(veh, dtcs, "", syms) + "\nTest drive:\n" + drv_txt
         kb_ctx = safe_kb_ctx(make, veh, dtcs, syms)
-        full_ctx = kb_ctx or ""
-        case_dict = {"dtcs": dtcs, "ruled_out": "", "vehicle": veh}
+        if not kb_ctx:
+            continue
+        last_live = jittered[-1][2]
+        case_text = bdd.build_case_text(veh, dtcs, last_live, syms)
+        case_text = case_text.replace("Live data:", "Live data (last reading of the test drive below):", 1)
+        case_text += "\nTEST DRIVE LOG (a series of readings taken while driving, not one snapshot):\n" + drv_txt
+        full_ctx = kb_ctx
+        case_dict = {"dtcs": dtcs, "ruled_out": "", "history": "", "vehicle": veh}
 
         if n_v < target_deep:
             p_d = P.verdict_pass1_prompt("", case_text, full_ctx, most=3, flagged=False, gate=False)
@@ -877,10 +1057,12 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
             ok_d, _ = bdd.validate_verdict(ans_d, p_d, case_dict, expect_stop=False)
             if ok_d:
                 deep_out.append({
-                    "source": "testdrive_verdict", "pattern": pname, "make": make, "reference": physics_note,
+                    "source": "testdrive_verdict", "pattern": pname, "make": make,
                     "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_d}, {"role": "assistant", "content": ans_d.strip()}],
                 })
                 n_v += 1
+                if len(deep_out) % 10 == 0:
+                    write_jsonl(out_d_p, deep_out)
 
         if len(fast_out) < target_fast:
             p_f = P.chat_prompt(case_text, full_ctx, rng.choice(TESTDRIVE_CHAT_QS))
@@ -888,9 +1070,11 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
             ok_f, _ = validate_chat_v2(ans_f, p_f)
             if ok_f:
                 fast_out.append({
-                    "source": "testdrive_fast", "pattern": pname, "make": make, "reference": physics_note,
+                    "source": "testdrive_fast", "pattern": pname, "make": make,
                     "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_f}, {"role": "assistant", "content": ans_f.strip()}],
                 })
+                if len(fast_out) % 10 == 0:
+                    write_jsonl(out_f_p, fast_out)
 
         if n_deb < target_debate and pname in ("vacuum_leak", "weak_fuel_pump", "skewed_maf", "radiator_fan_failure", "overheat_under_load", "plugged_catalyst"):
             p_deb = P.debate_prompt(case_text, full_ctx, "Weigh the competing causes based on how the test-drive telemetry shifted across idle, cruise, and high load.", asked=True)
@@ -898,10 +1082,12 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
             ok_deb, _ = validate_debate(ans_deb, p_deb)
             if ok_deb:
                 deep_out.append({
-                    "source": "testdrive_debate", "pattern": pname, "make": make, "reference": physics_note,
+                    "source": "testdrive_debate", "pattern": pname, "make": make,
                     "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_deb}, {"role": "assistant", "content": ans_deb.strip()}],
                 })
                 n_deb += 1
+                if len(deep_out) % 10 == 0:
+                    write_jsonl(out_d_p, deep_out)
 
         if idx % 20 == 0:
             print(f"  [TEST-DRIVE {idx}/{len(combos)}] verdict={n_v}/{target_deep} fast={len(fast_out)}/{target_fast} debate={n_deb}/{target_debate}", flush=True)
@@ -939,16 +1125,44 @@ def main():
     write_jsonl(os.path.join(DATA_DIR, "sft_deep_v2.jsonl"), deep_v2)
     write_jsonl(os.path.join(DATA_DIR, "sft_fast_v2.jsonl"), fast_v2)
 
-    print("\n=== [6/6] Building 512-case Multi-Mode RKLLM Calibration Pack ===", flush=True)
-    calib_pool = []
+    print("\n=== [6/6] Building 512-case Stratified Multi-Mode RKLLM Calibration Pack ===", flush=True)
+    def _compact_user(u, max_chars=2200):
+        if len(u) <= max_chars:
+            return u
+        head = max_chars // 2
+        tail = max_chars - head - 8
+        return u[:head].rstrip() + "\n[...]\n" + u[-tail:].lstrip()
+
+    by_bucket = {}
     for r in deep_v2 + fast_v2:
         ms = r["messages"]
-        if len(ms) >= 3:
-            calib_pool.append({"input": ms[1]["content"][:3200], "target": ms[2]["content"][:1600]})
-    rng.shuffle(calib_pool)
-    calib_512 = calib_pool[:512]
+        if len(ms) < 3:
+            continue
+        bkey = r.get("source") or (r.get("meta") or {}).get("task") or "other"
+        sys_txt = ms[0]["content"]
+        usr_txt = _compact_user(ms[1]["content"], 2200)
+        tgt_txt = ms[2]["content"][:1200]
+        chatml_in = (
+            f"<|im_start|>system\n{sys_txt}<|im_end|>\n"
+            f"<|im_start|>user\n{usr_txt}<|im_end|>\n"
+            f"<|im_start|>assistant\n"
+        )
+        by_bucket.setdefault(bkey, []).append({
+            "mode": bkey,
+            "messages": [{"role": "system", "content": sys_txt}, {"role": "user", "content": usr_txt}],
+            "input": chatml_in,
+            "target": tgt_txt,
+        })
+    for lst in by_bucket.values():
+        rng.shuffle(lst)
+    calib_512 = []
+    keys = sorted(by_bucket)
+    while len(calib_512) < 512 and any(by_bucket[k] for k in keys):
+        for k in keys:
+            if by_bucket[k] and len(calib_512) < 512:
+                calib_512.append(by_bucket[k].pop())
     with open(os.path.join(DATA_DIR, "calibration_prompts_v2.json"), "w", encoding="utf-8") as cf:
-        json.dump(calib_512, cf, indent=1)
+        json.dump(calib_512, cf, ensure_ascii=False, indent=1)
 
     print(
         f"\n=== ALL-MODES V2 HYBRID DATASET COMPLETE in {(time.time()-t0)/60:.1f} min ===\n"

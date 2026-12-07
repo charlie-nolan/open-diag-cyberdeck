@@ -18,6 +18,13 @@ import threading
 _RUN_LOCK = threading.Lock()
 
 
+def _needs_think_tag(model_name):
+    """True when the RKLLM model needs an explicit empty/open <think> tag in its chat postfix."""
+    low = (model_name or "").lower()
+    is_4b_nont = ("instruct" in low and "2507" in low) or ("qwen3-4b-diag" in low)
+    return "qwen3" in low and not is_4b_nont
+
+
 class RKLLMExtendParam(ctypes.Structure):
     _fields_ = [("base_domain_id", ctypes.c_int32), ("embed_flash", ctypes.c_int8),
                 ("enabled_cpus_num", ctypes.c_int8), ("enabled_cpus_mask", ctypes.c_uint32),
@@ -174,10 +181,12 @@ class RKLLMModel:
             raise FileNotFoundError(model_path)
         lib = _load_lib(lib_path)
         self.name = os.path.basename(model_path)
+        self.system_prompt = system_prompt
         self.max_ctx = max_context_len
         self.enable_thinking = enable_thinking
         self._sink = None
         self._error = False
+        self._aborted = False
         self._cb_fn = _ResultCB(self._on_result)
 
         p = RKLLMParam()
@@ -213,8 +222,7 @@ class RKLLMModel:
                                "complete and was exported with the same rknn-llm version as librkllmrt.so.")
         if system_prompt:
             postfix = "<|im_end|>\n<|im_start|>assistant\n"
-            low = self.name.lower()
-            if "qwen3" in low and not ("instruct" in low and "2507" in low):
+            if _needs_think_tag(self.name):
                 postfix += "<think>\n" if enable_thinking else "<think>\n\n</think>\n\n"
             lib.rkllm_set_chat_template(self.handle,
                                         f"<|im_start|>system\n{system_prompt}<|im_end|>\n".encode(),
@@ -243,12 +251,13 @@ class RKLLMModel:
             parts.append(t)
             on_token(t)
 
-        room = int((self.max_ctx - 512) * 2.6)
+        sys_len = len(self.system_prompt)
+        room = max(512, int((self.max_ctx - 512) * 2.3) - sys_len)
         if len(prompt) > room:
             head = room * 2 // 5
             print(f"rkllm: prompt {len(prompt)} chars > {room} the deck's context holds; trimming the middle")
             prompt = prompt[:head] + "\n...\n" + prompt[-(room - head):]
-        left = max(256, self.max_ctx - int(len(prompt) / 2.6) - 64)
+        left = max(256, self.max_ctx - int((len(prompt) + sys_len) / 2.3) - 64)
         if not max_new_tokens or max_new_tokens > left:
             max_new_tokens = left
 
@@ -258,7 +267,7 @@ class RKLLMModel:
         inp.input_type = 0
         inp.prompt_input = prompt.encode("utf-8")
         with _RUN_LOCK:
-            self._sink, self._error = sink, False
+            self._sink, self._error, self._aborted = sink, False, False
             self._infer.keep_history = 1 if keep_history else 0
             self._infer.max_new_tokens = max_new_tokens or 0
             self._infer.sampling_params = ctypes.pointer(sampling) if sampling else None
@@ -269,15 +278,20 @@ class RKLLMModel:
         return "".join(parts)
 
     def clear_history(self):
-        _lib.rkllm_clear_kv_cache(self.handle, 1, None, None)
+        with _RUN_LOCK:
+            if self.handle:
+                _lib.rkllm_clear_kv_cache(self.handle, 1, None, None)
 
     def abort(self):
-        _lib.rkllm_abort(self.handle)
+        self._aborted = True
+        if self.handle:
+            _lib.rkllm_abort(self.handle)
 
     def release(self):
-        if self.handle:
-            _lib.rkllm_destroy(self.handle)
-            self.handle = ctypes.c_void_p()
+        with _RUN_LOCK:
+            if self.handle:
+                _lib.rkllm_destroy(self.handle)
+                self.handle = ctypes.c_void_p()
 
 
 class OllamaModel:
@@ -293,9 +307,11 @@ class OllamaModel:
         self.num_ctx = num_ctx
         self.history = []
         self._resp = None
+        self._aborted = False
 
     def generate(self, prompt, on_token, keep_history=False, max_new_tokens=None, temperature=None):
         import urllib.request
+        self._aborted = False
         msgs = [{"role": "system", "content": self.system_prompt}] if self.system_prompt else []
         msgs += self.history + [{"role": "user", "content": prompt}]
         payload = {"model": self.name, "messages": msgs, "stream": True, "think": self.think,
@@ -329,8 +345,10 @@ class OllamaModel:
                     if data.get("done"):
                         break
             finally:
-                self._resp.close()
+                resp = self._resp
                 self._resp = None
+                if resp is not None:
+                    resp.close()
         text = "".join(parts)
         if keep_history:
             self.history += [{"role": "user", "content": prompt}, {"role": "assistant", "content": text}]
@@ -340,8 +358,10 @@ class OllamaModel:
         self.history = []
 
     def abort(self):
-        if self._resp is not None:
-            self._resp.close()
+        self._aborted = True
+        resp = self._resp
+        if resp is not None:
+            resp.close()
 
     def release(self):
         pass
@@ -350,23 +370,32 @@ class OllamaModel:
 class OpenAICompatModel:
     """Same interface over any OpenAI-compatible /v1/chat/completions server: LM Studio, llama.cpp's
     llama-server, Jan, vLLM, LocalAI, OpenRouter and other hosted APIs. Standard library only.
-    The key comes from an environment variable (never from config.json, which may get shared)."""
+    The key comes from an environment variable (never from config.json, which may get shared).
+    template_kwargs=True sends chat_template_kwargs.enable_thinking (llama-server reads it; hosted APIs may not);
+    options are extra sampling fields (top_p, top_k, ...) sent with every request."""
 
     def __init__(self, model_name, system_prompt="", url="http://127.0.0.1:1234/v1", key_env="OPENAI_API_KEY",
-                 temperature=0.3, max_new_tokens=1024, enable_thinking=False, **_):
+                 temperature=0.3, max_new_tokens=1024, enable_thinking=False, template_kwargs=False, options=None, **_):
         self.name, self.url = model_name, url.rstrip("/")
         self.key = os.environ.get(key_env, "") if key_env else ""
+        self.think = enable_thinking if template_kwargs else None
+        self.options = dict(options or {})
         self.system_prompt, self.temperature, self.max_new_tokens = system_prompt, temperature, max_new_tokens
         self.history = []
         self._resp = None
+        self._aborted = False
 
     def generate(self, prompt, on_token, keep_history=False, max_new_tokens=None, temperature=None):
         import urllib.request
+        self._aborted = False
         msgs = [{"role": "system", "content": self.system_prompt}] if self.system_prompt else []
         msgs += self.history + [{"role": "user", "content": prompt}]
         payload = {"model": self.name, "messages": msgs, "stream": True,
                    "temperature": self.temperature if temperature is None else temperature,
-                   "max_tokens": max_new_tokens or self.max_new_tokens}
+                   "max_tokens": max_new_tokens or self.max_new_tokens, **self.options}
+        if self.think is not None:
+            payload["chat_template_kwargs"] = dict({"enable_thinking": bool(self.think)},
+                                                   **getattr(self, "template_extra", {}))
         headers = {"Content-Type": "application/json"}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
@@ -399,8 +428,10 @@ class OpenAICompatModel:
                         parts.append(tok)
                         on_token(tok)
             finally:
-                self._resp.close()
+                resp = self._resp
                 self._resp = None
+                if resp is not None:
+                    resp.close()
         text = "".join(parts)
         if keep_history:
             self.history += [{"role": "user", "content": prompt}, {"role": "assistant", "content": text}]
@@ -410,8 +441,10 @@ class OpenAICompatModel:
         self.history = []
 
     def abort(self):
-        if self._resp is not None:
-            self._resp.close()
+        self._aborted = True
+        resp = self._resp
+        if resp is not None:
+            resp.close()
 
     def release(self):
         pass
@@ -431,10 +464,12 @@ class CliModel:
         self.name = os.path.basename(cmd[0])
         self.history = []
         self._proc = None
+        self._aborted = False
 
     def generate(self, prompt, on_token, keep_history=False, max_new_tokens=None, temperature=None):
         import re
         import subprocess
+        self._aborted = False
         text = (f"SYSTEM INSTRUCTIONS:\n{self.system_prompt}\n\n" if self.system_prompt else "") + prompt
         args = [a.replace("{prompt}", text) if "{prompt}" in a else a for a in self.cmd]
         stdin = None if any("{prompt}" in a for a in self.cmd) else text
@@ -461,8 +496,10 @@ class CliModel:
         self.history = []
 
     def abort(self):
-        if self._proc is not None:
-            self._proc.kill()
+        self._aborted = True
+        proc = self._proc
+        if proc is not None:
+            proc.kill()
 
     def release(self):
         pass
@@ -486,8 +523,10 @@ class ClaudeModel:
         self.show_thinking = enable_thinking
         self.history = []
         self._stream = None
+        self._aborted = False
 
     def generate(self, prompt, on_token, keep_history=False, max_new_tokens=None, temperature=None):
+        self._aborted = False
         msgs = self.history + [{"role": "user", "content": prompt}]
         kw = dict(model=self.name, max_tokens=max(16000, max_new_tokens or 0, self.max_new_tokens), messages=msgs,
                   output_config={"effort": self.effort},
@@ -533,8 +572,10 @@ class ClaudeModel:
         self.history = []
 
     def abort(self):
-        if self._stream is not None:
-            self._stream.close()
+        self._aborted = True
+        stream = self._stream
+        if stream is not None:
+            stream.close()
 
     def release(self):
         pass
@@ -546,6 +587,16 @@ def ollama_models(url, timeout=3):
     try:
         with urllib.request.urlopen(f"{url.rstrip('/')}/api/tags", timeout=timeout) as r:
             return [m.get("name", "") for m in json.load(r).get("models", [])]
+    except (OSError, ValueError):
+        return None
+
+
+def openai_models(url, timeout=3):
+    """Model ids an OpenAI-compatible server (llama.cpp's llama-server) serves, or None when it can't be reached."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{url.rstrip('/')}/models", timeout=timeout) as r:
+            return [m.get("id", "") for m in json.load(r).get("data", [])]
     except (OSError, ValueError):
         return None
 

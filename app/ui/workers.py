@@ -38,19 +38,25 @@ class GenWorker(QThread):
         super().__init__()
         self.mgr, self.role, self.prompt = mgr, role, prompt
         self.keep_history, self.max_new_tokens, self.temperature = keep_history, max_new_tokens, temperature
+        self._aborted = False
 
     def run(self):
+        model = None
         try:
-            if self.role not in self.mgr.models:
+            if self.mgr.get_loaded(self.role) is None:
                 self.status.emit(f"loading {self.mgr.label(self.role)}...")
             model = self.mgr.get(self.role)
             self.status.emit(f"{self.mgr.label(self.role)} generating...")
             text = model.generate(self.prompt, self.token.emit, keep_history=self.keep_history,
                                   max_new_tokens=self.max_new_tokens, temperature=self.temperature)
         except Exception as e:
-            text = f"\n[LLM error: {e}]"
-            self.token.emit(text)
-            self.mgr.pc_failed(self.role)
+            if getattr(self, "_aborted", False) or getattr(model, "_aborted", False):
+                text = "\n[stopped]"
+                self.token.emit(text)
+            else:
+                text = f"\n[LLM error: {e}]"
+                self.token.emit(text)
+                self.mgr.pc_failed(self.role)
         self.done.emit(text)
 
 
@@ -67,6 +73,29 @@ class CaseContextWorker(QThread):
             self.result.emit(case_context(self.retriever, self.case, budget=self.budget, **self.kw))
         except Exception as e:
             print(f"manual lookup failed: {e}")
+            self.result.emit("")
+
+
+class WideWorker(QThread):
+    """/wide off the UI thread: owner-confirmed fixes for the case's code meanings (or symptoms and readings) on every
+    make (app/cross_make.py). Seconds on the PC; it reads all make DBs once."""
+    result = pyqtSignal(str)
+
+    def __init__(self, retriever, codes, text, live):
+        super().__init__()
+        self.retriever, self.codes, self.text, self.live = retriever, codes, text, live
+
+    def run(self):
+        try:
+            import cross_make
+            r = self.retriever
+            kb = getattr(r, "kb_path", "") or ""
+            self.result.emit(cross_make.block(os.path.dirname(kb) or CFG.get("kb_dir", ""), self.codes,
+                                              "" if self.codes else self.text, embed=getattr(r, "embed", None),
+                                              car_model=getattr(r, "model", None), car_year=getattr(r, "year", None),
+                                              cap=2400, own_db=kb or None, live=self.live))
+        except Exception as e:
+            print(f"/wide failed: {e}")
             self.result.emit("")
 
 

@@ -84,7 +84,14 @@ class VerdictScreen:
         if type(self.mgr).__name__ != "ModelManager" or getattr(self.mgr, "backend", "") in ("claude", "openai", "cli"):
             return False
         on_pc = bool(getattr(self.mgr, "home", False)) and not getattr(self.mgr, "pc_why", None)
-        active = CFG.get("home_deep", "") if on_pc else CFG.get("deep_model", "")
+        if on_pc and CFG.get("home_api") == "llamacpp" and CFG.get("home_llamacpp_think_deep", True):
+            return False
+        if on_pc:
+            active = CFG.get("home_deep", "")
+        elif getattr(self.mgr, "backend", "") == "ollama":
+            active = CFG.get("ollama_deep", "")
+        else:
+            active = CFG.get("deep_model", "")
         if "-diag" in (active or "").lower():
             return False
         return True
@@ -119,23 +126,26 @@ class VerdictScreen:
         def go(ctx):
             prompt = prompts.verdict_pass1_prompt(top, case1, ctx, most=most, flagged=flagged, gate=gate, maint=bool(maint))
             fmt = prompts.verdict_format_block(maint=bool(maint))
+            full = f"{top}CASE:\n{case}\n\nFSM & KNOWLEDGE DATA:\n{ctx or '(none)'}\n\n"
 
             def pass2_prompt(plan):
-                return prompts.verdict_pass2_prompt(top, case, cited_pages(ctx, plan), plan, opinions, fmt)
+                return prompts.verdict_pass2_prompt(top, case1, cited_pages(ctx, plan), plan, opinions, fmt)
 
             def pass1_done(plan):
                 if "[LLM error" in plan or not plan.strip():
                     return
                 self._blind_pass1 = plan.strip()
+                if re.search(r"(?m)^\W*NEEDS MORE DATA", plan) and not re.search(r"(?im)^\W*=+\s*ISSUE", plan):
+                    self._verdict_done(plan)
+                    return
                 self.txt_verdict.clear()
                 self._say(self.txt_verdict, "[*] Pass 1 (evidence only) done. Pass 2: weighing the left-out opinions "
                           "against the evidence...", T.MUTED)
                 w = self.worker
-                if re.search(r"(?m)^\W*NEEDS MORE DATA", plan) and not re.search(r"(?im)^\W*=+\s*ISSUE", plan):
-                    self._verdict_done(plan)
-                    return
-                self._verdict_redo = pass2_prompt(plan)
-                go2 = lambda: self._run("deep", pass2_prompt(plan), self.txt_verdict, self._verdict_done, temperature=0.0)
+                self._verdict_redo = (pass2_prompt(plan), full + opinions)
+                go2 = lambda: self._run("deep", pass2_prompt(plan), self.txt_verdict, self._verdict_done,
+                                        max_new_tokens=2200 if on_pc else 1200, check_against=full + opinions,
+                                        temperature=0.0)
                 self._after_thread(w, go2)
             self._reset_verdict_tabs()
             self.txt_verdict.clear()
@@ -145,7 +155,8 @@ class VerdictScreen:
                 " Pass 1 of 2: evidence only, the Suspect field and other opinions left out." if blind else ""), T.MUTED)
             self._blind_pass1 = ""
             if steps:
-                self._verdict_steps(top, case, case1, ctx, opinions if blind else "", fmt, most, on_pc)
+                self._verdict_steps(top, case, case1, ctx, opinions if blind else "", fmt, most, on_pc,
+                                    check_against=full + opinions)
                 return
             if self.chk_think.isChecked():
                 def draft_done(draft):
@@ -165,16 +176,21 @@ class VerdictScreen:
                               "the final plan in exactly the format above.")
                     self._draft_verdict = draft.strip()
                     w = self.worker
-                    go = lambda: self._run("think", review, self.txt_verdict, self._think_done)
+                    go = lambda: self._run("think", review, self.txt_verdict, self._think_done,
+                                           check_against=full + opinions)
                     self._after_thread(w, go)
                 self._draft_verdict = ""
-                self._run("deep", prompt, self.txt_verdict, draft_done, temperature=0.0)
+                self._run("deep", prompt, self.txt_verdict, draft_done, check=False, temperature=0.0)
             else:
                 if not blind:
-                    self._verdict_redo = prompt
-                self._run("deep", prompt, self.txt_verdict, pass1_done if blind else self._verdict_done, temperature=0.0)
+                    self._verdict_redo = (prompt, None)
+                self._run("deep", prompt, self.txt_verdict, pass1_done if blind else self._verdict_done, temperature=0.0,
+                          max_new_tokens=2200 if on_pc else 1200, check=not blind)
 
-        self._lookup(case1, 6000 if on_pc else 3500, go)
+        active_dtcs, q_text = self.session.retrieval_query()
+        if not q_text:
+            q_text = (self.session.get("intake_summary") or self.session.get("intake_note") or "")[:300]
+        self._lookup(q_text, 3500, go, dtcs=active_dtcs, live=self.session.get("telemetry") or "")
 
     def _chain(self, role, prompt, then, **kw):
         """_run after the current worker's thread has finished (a done-callback runs before the thread ends)."""
@@ -205,7 +221,7 @@ class VerdictScreen:
                 fire()
         QTimer.singleShot(200, poll)
 
-    def _verdict_steps(self, top, case, case1, ctx, opinions, fmt, most, on_pc):
+    def _verdict_steps(self, top, case, case1, ctx, opinions, fmt, most, on_pc, check_against):
         """Final Diagnosis in short steps (app/verdict_steps.py): candidates, one check per candidate, Python
         ranking, then the write-up. Candidates come from the evidence only (case1); opinions join as guesses."""
         V = verdict_steps
@@ -214,11 +230,12 @@ class VerdictScreen:
         def got_candidates(text):
             if "[LLM error" in text:
                 return
-            cands = V.parse_candidates(text) + V.opinion_candidates(opinions)
+            cands = V.parse_candidates(text) + (V.opinion_candidates(opinions) if opinions else [])
             self._steps_log.append(("candidates", text))
             if not cands:
                 self._say(self.txt_verdict, "[!] No candidate list came back; writing the plan in one pass.", T.AMBER)
-                self._chain("deep", V.write_prompt(top, case, ctx, [], fmt, most, opinions), self._verdict_done)
+                self._chain("deep", V.write_prompt(top, case, ctx, [], fmt, most, opinions), self._verdict_done,
+                            max_new_tokens=2200 if on_pc else 900, check_against=check_against)
                 return
             self.txt_verdict.clear()
             self._say(self.txt_verdict, f"[*] Step 2 of 3: checking {len(cands)} candidates against the case and the "
@@ -227,14 +244,15 @@ class VerdictScreen:
 
         def check_next(cands, i):
             if i >= len(cands):
-                ranked = V.rank(V.case_against(cands, {k: self.session.get(k) for k in ("ruled_out", "history")}))
+                ranked = V.rank(V.case_against(cands, {k: self.session.get(k) for k in ("ruled_out", "history", "chat_notes")}))
                 self._steps_log.append(("ranking", V.ranking_text(ranked)))
                 self.txt_verdict.clear()
                 self._say(self.txt_verdict, "[*] Step 3 of 3: ranked by the deck from the checks:\n"
                           + V.ranking_text(ranked), T.MUTED)
                 wp = V.write_prompt(top, case, ctx, ranked, fmt, most, opinions)
-                self._verdict_redo = wp
-                self._chain("deep", wp, self._verdict_done)
+                self._verdict_redo = (wp, check_against)
+                self._chain("deep", wp, self._verdict_done, max_new_tokens=2200 if on_pc else 900,
+                            check_against=check_against)
                 return
 
             def got(text, c=cands[i]):
@@ -243,10 +261,11 @@ class VerdictScreen:
                 c.update(V.parse_check(text))
                 self._steps_log.append((f"check {c['name']}", text))
                 check_next(cands, i + 1)
-            self._chain("deep", V.check_prompt(top, case1, ctx, cands[i]), got)
+            self._chain("deep", V.check_prompt(top, case1, ctx, cands[i]), got, max_new_tokens=300, check=False)
 
         self._say(self.txt_verdict, "[*] Step 1 of 3: listing the causes worth checking (evidence only)...", T.MUTED)
-        self._run("deep", V.candidates_prompt(top, case1, ctx), self.txt_verdict, got_candidates, temperature=0.0)
+        self._run("deep", V.candidates_prompt(top, case1, ctx), self.txt_verdict, got_candidates, temperature=0.0,
+                  max_new_tokens=500, check=False)
 
 
     def _reset_verdict_tabs(self):
@@ -392,14 +411,16 @@ class VerdictScreen:
         if redo and not getattr(self, "_verdict_retried", False):
             try:
                 notes = answer_check.check(self.parse_verdict(text)[1],
-                                           {k: self.session.get(k) for k in ("ruled_out", "history")}, None)
+                                           {k: self.session.get(k) for k in ("ruled_out", "history", "chat_notes")}, None)
             except Exception:
                 notes = []
             if notes:
                 self._verdict_retried = True
+                self._skip_source_check = True
                 self._say(self.txt_verdict, "[answer check] sending the plan back once: " + "; ".join(notes),
                           T.PYCHECK)
-                self._chain("deep", prompts.verdict_retry_prompt(redo, text, notes), self._verdict_done)
+                self._chain("deep", prompts.verdict_retry_prompt(redo[0], text, notes), self._verdict_done,
+                            check_against=redo[1])
                 return
         self.session.set("final_verdict", text)
         self._file_visit()
@@ -412,7 +433,7 @@ class VerdictScreen:
             return
         self._build_verdict_tabs(text)
         try:
-            case = {k: self.session.get(k) for k in ("ruled_out", "history")}
+            case = {k: self.session.get(k) for k in ("ruled_out", "history", "chat_notes")}
             notes = answer_check.check(self.parse_verdict(text)[1], case, self.retriever)
         except Exception as e:
             notes = [f"(answer check failed: {type(e).__name__})"]
