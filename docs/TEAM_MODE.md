@@ -1,8 +1,9 @@
 # Team mode (teamdeck)
 
 The deck runs on local models: Qwen on the Orange Pi's NPU (RKLLM), or two larger Qwen models streaming from a PC
-(Home mode). Team mode is an experiment in using the subscriptions I already pay for instead. It is a separate app,
-**teamdeck**, with the Home app's screens, where every model call goes to a team running on the PC:
+(Home mode). Team mode is an experiment in using the subscriptions I already pay for instead. It is an optional mode
+of the Home app, started as **teamdeck**: the same window and screens, with every model call sent to a team running
+on the PC:
 
 | Member | How it runs | Job |
 |---|---|---|

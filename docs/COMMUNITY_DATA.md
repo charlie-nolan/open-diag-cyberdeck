@@ -27,7 +27,7 @@ The community database keeps that diagnostic reasoning instead. Cards stay as th
 | Thread filter | Keyword prefilter for "likely fix thread" | "Is this about diagnosing or repairing this make": a code, a symptom or noise, a part or system, a test or measurement, or an outcome, **and** at least one reply |
 | Subaru threads kept (Reddit + one forum, 103,422 threads) | 11,590 (11%) | 80,036 (77%) |
 | What's kept per thread | The confirmed fix for a code | The car, codes, symptoms and conditions, every test with its tool and result, what was ruled out and why, suggestions with the reply's score, the outcome and whether it came back, short reasoning chains |
-| How the apps use it | Second source after the manual's diagnostic tree | Ideas and supporting evidence, below the manual and the cards; outcomes are labelled "claimed" |
+| How the apps use it | Evidence the model ranks on, cited; specs still come from the manual | Evidence the model can rank on, cited by thread; outcomes are labelled "claimed" |
 
 All 80,036 kept threads are searchable as raw text. The full model read went to the most useful subset: threads with
 at least 3 replies that mention a test, an outcome or a trouble code (38,970 for Subaru), with threads where the owner
@@ -74,6 +74,8 @@ reports a fix first.
 - **Lookup:** `community_ref.community()` is read-only and stdlib-only, so it runs on the deck. Given a code or a
   description and the car, it returns the ranked causes with their thread counts and confirmation counts, the
   tests owners ran, and the reasoning chains, preferring the same model and years. It answers in about 0.02-0.04 s.
-  The Home app, Brainstorm, /debate, /wildcard and Team mode all read it, always ranked below the manual.
+  The Home app, Brainstorm, /debate, /wildcard, Suspects and Team mode all read it. The model may rank a cause on
+  it, with the thread cited; specs and procedures still come only from the manual.
 
-Chevrolet is next (about 8% extracted so far); the other makes have pass 0 done and wait their turn on the GPU.
+Since then the same extraction has been run for 26 more makes, 27 in all (`colab/cyberdeck_colab_extract.ipynb`
+runs it in Colab). The numbers on this page are Subaru's.

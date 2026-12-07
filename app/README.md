@@ -1,22 +1,27 @@
-# Home app: two-model diagnostic app
+# Home app
 
-No agents. Two local Qwen3 models with fixed jobs, grounded in your FSM databases:
+No agent framework. Each model has a fixed job, grounded in the make databases, and Python does the bookkeeping.
+On the deck the models are local Qwen3 on the NPU; with `--home` (or the top-bar MODELS switch) they're the PC's
+models over Ollama or llama.cpp. Team mode (`teamdeck/`) is the same app with a team of PC models as its backend.
 
-| Tab | Model | What it does |
+| Screen | Model | What it does |
 |---|---|---|
-| 1. Intake & Scan | none | READ CAR (codes + live data over either cable), or tap bubbles by hand: vehicle, trouble codes, symptoms, already checked. Typing boxes for anything else. Whatever is on this screen follows you to the others, no SAVE needed |
-| 2. Brainstorm / Chat | DEEP: Qwen3-4B (the 1.7B if the 4B is missing or won't load; `"chat_model": "fast"` in config.json forces the 1.7B) | Back-and-forth brainstorming that already knows the case. Each turn is rebuilt from the case, the manual's steps for its codes and the last few exchanges, so it never fills up. Buttons: TORQUE and MANUAL (plain lookups of what you typed), DEBATE (Parts Cannon vs Frugal Skeptic; SAVE DEBATE adds it to the case), WILDCARD (5 unlikely-but-possible causes on the 4B at high temperature, never saved), CLEAR. The slash commands still work. Nothing writes to the case except SAVE DEBATE |
-| 3. Verdict | DEEP: Qwen3-4B-Instruct-2507 | Most likely cause, what rules out the rest, next test. Tick THINK HARDER to use Qwen3-4B-Thinking-2507 instead (slower, shows its reasoning) |
-| 4. Repair Guide | DEEP | Tap a repair (or it takes the one named in the verdict). Specs from the database first, then a numbered procedure built from FSM excerpts |
-| 5. Parts | none | Tap a job (or it takes the repair/verdict): CHARM part numbers for this car, which other Subarus share the part, QR codes for dealer / aftermarket / junkyard searches, and the junkyard quote (Pick-n-Pull price + CHARM book hours). PRINT SHEET opens a printable page. Needs `~/open-diag-cyberdeck/parts_sourcing/` and `pip install segno`. `/part <name or number>` does the same in Chat |
+| 1. Intake & Scan | none (the fast model summarises a dictated note) | READ CAR (codes + live data over either cable), TEST DRIVE, LOAD DRIVE FILE; vehicle, codes, symptoms, notes typed or dictated. Every launch starts empty; LOAD LAST CASE is a button. Whatever is on this screen follows you to the others |
+| 2. Maintenance | none | The factory schedule's items due around this mileage, from the manual's service-interval pages; ticks are remembered per car |
+| 3. Brainstorm / Chat | fast: Qwen3-1.7B (`"chat_model": "deep"` uses the 4B) | Back-and-forth that already knows the case. Each turn is rebuilt from the case, the manual's steps for its codes and the last few exchanges, so it never fills up. Buttons: COMMON ISSUES, CHARTS, WIDE (same fault on every make), DEBATE / SAVE DEBATE, WILDCARD / SAVE WILDCARD (5 unlikely-but-possible causes on the deep model at high temperature), CLEAR, plus TORQUE and MANUAL lookups. The slash commands still work |
+| 4. Suspects | deep | Ranks causes from all the evidence, one tab per suspect, with sources checked and coloured in Python and the tests to verify each. Tick confirmed / ruled out / not tested, re-rank with what you measured, then submit |
+| 5. Repair Plan | none, except the optional customer explanation | Tools, parts, specs, labor time and the manual's procedure for each confirmed suspect, a job packet for the Office app, and a repair pack. MODEL VERDICT (the old way) still runs the one-shot Final Diagnosis, with THINK HARDER on Qwen3-4B-Thinking-2507 |
+| 6. Repair Guide | deep | Tap a repair (or it takes the one from the plan). Specs from the database first, then a numbered procedure built from manual excerpts, with its pictures |
+| 7. Parts | none | Part numbers for this car from the make DB, which other models share the part, QR codes for parts-store and junkyard searches, and the junkyard quote (yard price + book hours). PRINT SHEET opens a printable page. Needs `parts_sourcing/` and `pip install segno`. `/part <name or number>` does the same in Chat |
+| 8. Tests | none | Two-way tests, locked down (below) |
 
-Torque specs are always looked up, never generated. The app uses `kb/subaru.db` (FSM-sourced specs with page numbers) when it exists, and falls back to `subaru_diag.db` + `test_subaru_knowledge.db` otherwise (where hand-entered specs show as `UNVERIFIED`).
+Torque specs are always looked up, never generated, from the car's make DB (`kb/<make>.db`, specs with their page).
 
 ## Reading the car: two cables
 
 **Other programs per make:** add them to `"launchers"` in `config.json`, e.g. `"Ford": {"name": "FORScan", "cmd": "wine '~/.wine/drive_c/Program Files (x86)/FORScan/FORScan.exe'"}`. When the car's make has one, Intake shows an OPEN button. READ CAR waits until that program is closed, because only one program can use the cable. Nothing opens by itself.
 
-**Which car, which database:** each make has its own knowledge DB (`kb/subaru.db`, later `kb/chevrolet.db` and so on). Intake loads it from the VIN (read over OBD-II, or typed in), from the SSM reply (any reply = Subaru), or from the Make dropdown. If a make has no DB yet, the app says so, and codes, chat and verdict still work. Details: `VIN_DECODING.md`.
+**Which car, which database:** each make has its own knowledge DB (`kb/subaru.db`, `kb/chevrolet.db` and so on). Intake loads it from the VIN (read over OBD-II, or typed in), from the SSM reply (any reply = Subaru), or from the Make dropdown. If a make has no DB yet, the app says so, and codes, chat and suspects still work. Details: `VIN_DECODING.md`.
 
 Pick the cable in the Intake tab (the app remembers it). READ CAR only reads; the TESTS screen is the only place that writes (see below). If the cable or driver is missing, the reason shows in the Intake log and the app keeps running.
 
@@ -27,7 +32,7 @@ Pick the cable in the Intake tab (the app remembers it). READ CAR only reads; th
 
 The SSM code is in `app/ssm/` (see `app/ssm/README.md`). READ CAR only sends 0xBF (identify) and 0xA8 (read). Each SSM read saves the ECU's init reply to `cache/ecu_init_reply_ex.hex` (EX) or `cache/ecu_init_reply.hex` (KKL), which pins down exactly which live values your ECU supports. The cylinder roughness (misfire) counters are left out until that file confirms the 2002 ECU has them. SSM through the EX uses `app/ssm/ex_ssm2_probe.py`. Tested against a simulated ECU and adapter only, not the car yet.
 
-## Two-way tests (6. TESTS screen)
+## Two-way tests (8. TESTS screen)
 
 TEST MODE is off every time the deck starts. Switching it on asks first, then the deck holds the cable (READ CAR and OPEN buttons wait). Every action asks again before anything is sent, and **STOP ALL** never asks.
 
@@ -51,7 +56,7 @@ Two engines with separate jobs. Voice runs in its own background process, pinned
   - *fluid capacity &lt;system&gt;*: there's no fluid table yet, so it puts the closest manual section on screen
   - *read the car*, *save case*, *new case*, *verdict*, *go to chat / intake / verdict / repair*, *stop*
 - **🎤 MIC** (bottom bar, every screen) uses whisper.cpp: on Intake the words go to Notes, on Chat they're sent as your question, on Repair Guide they set the repair. It works even without Vosk. Pick your headset in the mic dropdown next to it (remembered), and press 🔊 TEST to hear the speaker.
-- **whisper.cpp** (`base.en`, falls back to `tiny.en`) is idle until you say **"hey deck, intake note"** (or "customer complaint"), or press MIC. It stops after about 1.5 s of quiet (or 25 s), or when you press MIC/F2 again. The punctuated text lands in the Intake **Notes** box. The raw text is kept, and the fast model pulls out three lines (symptoms, parts already replaced or checked, when it happens). SAVE CASE stores both, and Verdict sees both.
+- **whisper.cpp** (`base.en`, falls back to `tiny.en`) is idle until you say **"hey deck, intake note"** (or "customer complaint"), or press MIC. It stops after about 1.5 s of quiet (or 25 s), or when you press MIC/F2 again. The punctuated text lands in the Intake **Notes** box. The raw text is kept, and the fast model pulls out three lines (symptoms, parts already replaced or checked, when it happens). SAVE CASE stores both, and Suspects and the verdict see both.
 - **Spoken replies** use pyttsx3, falling back to espeak-ng (Piper optional, via `piper_bin`/`piper_model` in config). Only information asks are spoken. Diagnoses, verdicts, quotes and prices stay on screen.
 
 Setup on the Pi (models go in `~/open-diag-cyberdeck/models/voice/`, about 700 MB of RAM for both engines while running):
