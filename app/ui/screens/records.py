@@ -402,7 +402,7 @@ class RecordsScreen:
 
     CASE_KEYS = ("dtcs", "telemetry", "telemetry_source", "mode06", "past_readings", "symptoms", "ruled_out",
                  "suspect", "history", "intake_note", "intake_summary", "final_verdict", "saved_debate",
-                 "saved_wildcard", "drive_log", "drive_log_short", "chart_reads", "chat_notes", "drive_id",
+                 "saved_wildcard", "wide_evidence", "drive_log", "drive_log_short", "chart_reads", "chat_notes", "drive_id",
                  "maint_selected", "maint_status")
     CAR_KEYS = ("vehicle", "vehicle_info", "earlier_visits")
 
