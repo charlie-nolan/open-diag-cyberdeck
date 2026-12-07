@@ -6,10 +6,10 @@ import sanity_check
 import sys
 import theme as T
 import verdict_steps
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
+    QCheckBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 from ui_fit import ReflowRow
 from ui.config import CFG, PS
 from ui import prompts
@@ -23,32 +23,28 @@ class VerdictScreen:
         w = QWidget()
         lay = QVBoxLayout(w)
         row = ReflowRow()
-        b = QPushButton("SYNTHESIZE ALL EVIDENCE && BUILD VERDICT")
+        b = QPushButton("BUILD REPAIR PLAN FROM CONFIRMED SUSPECTS")
         b.setStyleSheet(f"background-color: {T.AMBER}; color: {T.BG};")
-        b.clicked.connect(self.act_verdict)
+        b.setToolTip("No model: the suspects you ticked CONFIRMED on 4. SUSPECTS become the plan, with tools, parts, "
+                     "specs and the manual procedure as printed, and the job packet for the Office app")
+        b.clicked.connect(self.act_repair_plan)
         row.add(b)
-        self.chk_think = QCheckBox("THINK HARDER (slower)")
-        if self.mgr.backend == "rkllm" and "think" in CFG.get("stand_in", {}):
-            self.chk_think.setText("THINK HARDER (1.7B thinking)")
-            self.chk_think.setToolTip("The Qwen3-4B-Thinking .rkllm isn't in models/rkllm/ yet, so the 1.7B thinks instead")
-        row.add(self.chk_think)
         self.b_to_sop = QPushButton("REPAIR GUIDE →")
-        self.b_to_sop.setToolTip("Write the repair procedure for this verdict")
+        self.b_to_sop.setToolTip("The model-written step list for this repair (screen 6)")
         self.b_to_sop.clicked.connect(lambda: (self.switch(PAGE["sop"]), self.act_sop()))
         row.add(self.b_to_sop)
         b_parts = QPushButton("PARTS →")
-        b_parts.setToolTip("Part numbers, prices and QR codes for the repair in this verdict")
+        b_parts.setToolTip("Part numbers, prices and QR codes for the repair in this plan")
         b_parts.clicked.connect(lambda: self.switch(PAGE["parts"]))
         row.add(b_parts)
+        b = QPushButton("MODEL VERDICT (the old way)")
+        b.setToolTip("The previous Final Diagnosis: the model writes a ranked plan itself, without your ticks. Kept "
+                     "for comparing the two workflows")
+        b.clicked.connect(self.act_verdict)
+        row.add(b)
+        self.chk_think = QCheckBox("THINK HARDER (old way only)")
+        row.add(self.chk_think)
         lay.addWidget(row)
-        notes_lbl = QLabel("YOUR NOTES FROM CHAT (sent to Final Diagnosis; delete any line that's wrong):")
-        notes_lbl.setWordWrap(True)
-        lay.addWidget(notes_lbl)
-        self.txt_notes = QPlainTextEdit()
-        self.txt_notes.setMaximumHeight(110)
-        self.txt_notes.setPlaceholderText("What you type in chat shows up here: parts you replaced, things you checked, "
-                                          "your theories. You can also type here.")
-        lay.addWidget(self.txt_notes)
         self.tabs_verdict = QTabWidget()
         self.txt_verdict = QTextEdit()
         self.txt_verdict.setReadOnly(True)
@@ -99,7 +95,6 @@ class VerdictScreen:
     def act_verdict(self):
         if self._busy():
             return
-        self.session.set("chat_notes", self.txt_notes.toPlainText().strip())
         case = self.session.case_summary()
         on_pc = self.mgr.home and not self.mgr.pc_why
         most = 5 if on_pc else 3
@@ -322,6 +317,8 @@ class VerdictScreen:
         if not issues:
             return
         all_parts = []
+        self._plan = {}
+        self.txt_office = None
         for n, d in enumerate(issues, 1):
             t = QTextEdit()
             t.setReadOnly(True)
@@ -340,7 +337,9 @@ class VerdictScreen:
                 row.addWidget(b2)
             row.addStretch(1)
             bl.addLayout(row)
-            bl.addWidget(t, 1)
+            split = QSplitter(Qt.Orientation.Vertical)
+            split.addWidget(t)
+            bl.addWidget(split, 1)
             title = ("ALSO: " if d["also"] else f"{n}. ") + d["name"][:28]
             self.tabs_verdict.insertTab(self.tabs_verdict.count() - 1, box, title)
             for key in self.VERDICT_FIELDS[:-1]:
@@ -359,11 +358,8 @@ class VerdictScreen:
             if specs:
                 self._say(t, "=== SPECS (database) ===", T.TEXT)
                 self._say(t, "\n".join(" • " + x for x in specs), T.OK)
-            hits = fsm_hits(self.retriever, job + " removal installation" if not d["also"] else job, k=2, chars=700)
-            if hits:
-                self._say(t, "=== MANUAL ===", T.TEXT)
-                self._say_hits(t, hits)
             t.moveCursor(QTextCursor.MoveOperation.Start)
+            self._plan_extras(n, d, job, split, specs, [(nm, rows) for k, nm, rows in all_parts if k == n])
         t = QTextEdit()
         t.setReadOnly(True)
         self.tabs_verdict.insertTab(0, t, "SUMMARY")
@@ -375,7 +371,7 @@ class VerdictScreen:
         self._say(t, "\n".join(f" [{'also' if issues[n - 1]['also'] else n}] {name}: " +
                                 ("; ".join(f"{pn} {price or ''}".strip() for pn, _, price in rows) if rows
                                  else "no number in the database") for n, name, rows in all_parts) or "(none named)")
-        self._say(t, "Only buy a later issue's parts if the earlier test doesn't settle it.", T.MUTED)
+        self._plan_office_tab(issues)
         self.tabs_verdict.setCurrentIndex(0)
 
     def _think_done(self, text):
