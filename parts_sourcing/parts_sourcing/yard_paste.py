@@ -4,8 +4,8 @@ Select the results on the page, copy, and paste into a text file (or straight in
 splits the text at each "YEAR MAKE MODEL" title and picks up VIN, yard, row and the date set when present.
 Hand-typed lines work too: "2004 Subaru Forester row 12".
 
-    python3 -m parts_sourcing.yard_paste lynnwood.txt --yard "PICK-n-PULL Lynnwood" --full
-    xclip -o | python3 -m parts_sourcing.yard_paste - --yard "PICK-n-PULL Tacoma"
+    python3 -m parts_sourcing.yard_paste yard.txt --yard "PICK-n-PULL Springfield" --full
+    xclip -o | python3 -m parts_sourcing.yard_paste - --yard "PICK-n-PULL Riverside"
 
 --full  this paste is the yard's whole current list (for the makes you pasted): cars from that yard that
         aren't in it stop counting. Without it, cars are only added, and drop off after 45 days.
@@ -57,7 +57,7 @@ def main(argv=None):
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file", help="text file, or - for stdin")
-    ap.add_argument("--yard", help="yard name for cars whose block doesn't name one, e.g. 'PICK-n-PULL Lynnwood'")
+    ap.add_argument("--yard", help="yard name for cars whose block doesn't name one, e.g. 'PICK-n-PULL Springfield'")
     ap.add_argument("--full", action="store_true", help="this is the yard's whole current list")
     ap.add_argument("--no-decode", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="print what was parsed, write nothing")

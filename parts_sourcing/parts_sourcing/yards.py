@@ -21,7 +21,7 @@ from .interchange import Engine, all_engines, norm_model
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS yard (
   id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,          -- 'PICK-n-PULL Lynnwood'
+  name TEXT NOT NULL UNIQUE,          -- 'PICK-n-PULL Springfield'
   city TEXT, state TEXT, zip TEXT,
   source TEXT NOT NULL,               -- 'row52'
   location_id INTEGER,                -- Row52 LocationId when known

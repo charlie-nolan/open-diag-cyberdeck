@@ -85,20 +85,20 @@ def make_kb(path):
 def card(vin, year, mm, yard, loc, city, row, added):
     return (f'<div class="vehicle"><a href="/Vehicle/Index/{vin}"><img src="x.jpg"></a>'
             f'<a href="/Vehicle/Index/{vin}"><strong>{year} {mm}</strong></a>'
-            f'<a href="/Yards/Detail/{loc}">{yard}</a><span>{city}, Washington 98000</span>'
+            f'<a href="/Yards/Detail/{loc}">{yard}</a><span>{city}, Illinois 62700</span>'
             f'<div>VIN: {vin}</div><div>Row: <span>{row}</span></div><div>Added to yard: {added}</div></div>')
 
 
 PAGE = "<html><body>" + "".join([
-    card("JF1SF63551H700001", 2002, "Subaru Forester", "PICK-n-PULL Lynnwood", 54, "Lynnwood", "12", "Oct 10, 2026"),
-    card("JF1SG63614H700002", 2004, "Subaru Forester", "PICK-n-PULL Lynnwood", 54, "Lynnwood", "13", "Oct 11, 2026"),
-    card("JF1SG69684H700003", 2004, "Subaru Forester", "PICK-n-PULL Tacoma", 61, "Lakewood", "4", "Oct 1, 2026"),
-    card("JF1GD29662G700004", 2002, "Subaru Impreza", "PICK-n-PULL Tacoma", 61, "Lakewood", "5", "Sep 30, 2026"),
-    card("JF1GD70652L700005", 2002, "Subaru Impreza", "PICK-n-PULL Arlington", 70, "Arlington", "8", "Oct 2, 2026"),
-    card("JF1GG67575H700006", 2005, "Saab 9-2X", "PICK-n-PULL Arlington", 70, "Arlington", "9", "Oct 3, 2026"),
-    card("4S3BH675017700007", 2001, "Subaru Legacy", "PICK-n-PULL Tumwater", 80, "Tumwater", "2", "Oct 4, 2026"),
-    card("2HNYD2H64DH000042", 2013, "Acura MDX", "PICK-n-PULL Lynnwood", 54, "Lynnwood", "32", "Oct 15, 2026"),
-    card("SALAG2D46CA000043", 2012, "Land Rover LR4", "PICK-n-PULL Lynnwood", 54, "Lynnwood", "33", "Oct 15, 2026"),
+    card("JF1SF63551H700001", 2002, "Subaru Forester", "PICK-n-PULL Springfield", 54, "Springfield", "12", "Oct 10, 2026"),
+    card("JF1SG63614H700002", 2004, "Subaru Forester", "PICK-n-PULL Springfield", 54, "Springfield", "13", "Oct 11, 2026"),
+    card("JF1SG69684H700003", 2004, "Subaru Forester", "PICK-n-PULL Riverside", 61, "Riverside", "4", "Oct 1, 2026"),
+    card("JF1GD29662G700004", 2002, "Subaru Impreza", "PICK-n-PULL Riverside", 61, "Riverside", "5", "Sep 30, 2026"),
+    card("JF1GD70652L700005", 2002, "Subaru Impreza", "PICK-n-PULL Fairview", 70, "Fairview", "8", "Oct 2, 2026"),
+    card("JF1GG67575H700006", 2005, "Saab 9-2X", "PICK-n-PULL Fairview", 70, "Fairview", "9", "Oct 3, 2026"),
+    card("4S3BH675017700007", 2001, "Subaru Legacy", "PICK-n-PULL Greenville", 80, "Greenville", "2", "Oct 4, 2026"),
+    card("2HNYD2H64DH000042", 2013, "Acura MDX", "PICK-n-PULL Springfield", 54, "Springfield", "32", "Oct 15, 2026"),
+    card("SALAG2D46CA000043", 2012, "Land Rover LR4", "PICK-n-PULL Springfield", 54, "Springfield", "33", "Oct 15, 2026"),
 ]) + "<div>1 of 1</div></body></html>"
 
 VPIC = {
@@ -124,14 +124,14 @@ class T(unittest.TestCase):
         con.execute("INSERT INTO sync_log VALUES (?,?,?,?,?,?,NULL)", (run, "row52", 1, len(rows), 7, 0))
         con.commit()
         con.close()
-        cls.cfg = {"kb_db": cls.kb, "yards_db": cls.ydb, "home_zip": "98101"}
+        cls.cfg = {"kb_db": cls.kb, "yards_db": cls.ydb, "home_zip": "12345"}
 
     def test_parse(self):
         rows = yard_sync.parse_row52(PAGE)
         self.assertEqual(len(rows), 9)
         r = rows[0]
         self.assertEqual((r["year"], r["make"], r["model"], r["yard"], r["location_id"], r["row"], r["added"]),
-                         (2002, "Subaru", "Forester", "PICK-n-PULL Lynnwood", 54, "12", "2026-10-10"))
+                         (2002, "Subaru", "Forester", "PICK-n-PULL Springfield", 54, "12", "2026-10-10"))
         self.assertEqual((rows[-1]["make"], rows[-1]["model"]), ("Land Rover", "LR4"))
 
     def test_engine_parse(self):
@@ -150,14 +150,14 @@ class T(unittest.TestCase):
         ic = interchange.lookup(self.kb, "14038AA000")
         rep = yards.report(self.ydb, self.kb, ic, today=TODAY)
         by = {y.yard: y for y in rep.yards}
-        lyn = by["PICK-n-PULL Lynnwood"]
-        self.assertEqual(lyn.count("likely"), 2)
-        tac = by["PICK-n-PULL Tacoma"]
-        self.assertEqual((tac.count("likely"), tac.count("possible")), (0, 1))
-        arl = by["PICK-n-PULL Arlington"]
-        self.assertEqual([(c.model, c.level) for c in arl.cars], [("9-2X", "possible")])
-        self.assertEqual(by["PICK-n-PULL Tumwater"].count("family"), 1)
-        self.assertEqual(rep.yards[0].yard, "PICK-n-PULL Lynnwood")
+        spr = by["PICK-n-PULL Springfield"]
+        self.assertEqual(spr.count("likely"), 2)
+        riv = by["PICK-n-PULL Riverside"]
+        self.assertEqual((riv.count("likely"), riv.count("possible")), (0, 1))
+        fai = by["PICK-n-PULL Fairview"]
+        self.assertEqual([(c.model, c.level) for c in fai.cars], [("9-2X", "possible")])
+        self.assertEqual(by["PICK-n-PULL Greenville"].count("family"), 1)
+        self.assertEqual(rep.yards[0].yard, "PICK-n-PULL Springfield")
         self.assertIn("2 likely", yards.format_report(rep))
 
     def test_links_and_sheet(self):
@@ -168,7 +168,7 @@ class T(unittest.TestCase):
         page = render([s], "2002 Subaru Forester")
         if qr.available():
             self.assertGreaterEqual(page.count("<svg"), 4)
-            self.assertIn("PICK-n-PULL Lynnwood: 2004 Forester, row 13", page)
+            self.assertIn("PICK-n-PULL Springfield: 2004 Forester, row 13", page)
 
     def test_parts_for_job(self):
         rows = interchange.parts_for_job(self.kb, "exhaust manifold gasket", "Forester", 2002)
@@ -178,18 +178,18 @@ class T(unittest.TestCase):
 
     def test_paste(self):
         text = """2002 Subaru Forester
-PICK-n-PULL Lynnwood
-Lynnwood, Washington 98037
+PICK-n-PULL Springfield
+Springfield, Illinois 62701
 VIN: JF1SF63551H700001
 Row: 12
 Added to yard: Oct 10, 2026
 
 2005 Subaru Outback
-PICK-n-PULL Lynnwood
+PICK-n-PULL Springfield
 VIN: 4S4BP61C057300009  Row: 7  Added to yard: Oct 12, 2026
 2003 Subaru Forester row 21
 """
-        cars = yard_paste.parse_text(text, "PICK-n-PULL Lynnwood")
+        cars = yard_paste.parse_text(text, "PICK-n-PULL Springfield")
         self.assertEqual([(c["year"], c["model"], c["row"]) for c in cars],
                          [(2002, "Forester", "12"), (2005, "Outback", "7"), (2003, "Forester", "21")])
         self.assertEqual(cars[1]["vin"], "4S4BP61C057300009")
@@ -291,7 +291,7 @@ Alternator Bracket $9.99
 
     def test_alert_mail(self):
         body = ("Cno3117,\nThere are new vehicles matching your saved search Subie parts at Row52.\n\n"
-                "2001 Subaru Forester\nPICK-n-PULL Lynnwood\nLynnwood, Washington Row: 17\nAdded: Oct 06, 2026\n\n"
+                "2001 Subaru Forester\nPICK-n-PULL Springfield\nSpringfield, Illinois Row: 17\nAdded: Oct 06, 2026\n\n"
                 "To modify this Alert, or to stop receiving these emails, login to My Account\n\n"
                 "Need a part from one of the vehicles? Post a Parts Wanted listing at: row52.com/partswanted\n")
         raw = ("Message-ID: <alert-1@row52.com>\nFrom: alerts@row52.com\nSubject: New vehicles\n"
@@ -304,7 +304,7 @@ Alternator Bracket $9.99
         self.assertEqual((mid, new, len(cars)), ("<alert-1@row52.com>", True, 1))
         c = cars[0]
         self.assertEqual((c["year"], c["model"], c["yard"], c["row"], c["added"]),
-                         (2001, "Forester", "PICK-n-PULL Lynnwood", "17", "2026-10-06"))
+                         (2001, "Forester", "PICK-n-PULL Springfield", "17", "2026-10-06"))
         self.assertFalse(alert_mail.handle(con, raw, "2026-10-17T01:00:00+00:00")[2])
         self.assertEqual(con.execute("SELECT count(*) FROM yard_vehicle").fetchone()[0], 1)
         con.close()

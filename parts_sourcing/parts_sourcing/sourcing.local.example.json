@@ -1,0 +1,5 @@
+{
+  "home_zip": "12345",
+  "yard_radius_miles": 50,
+  "alert_mail": {"user": "you@example.com"}
+}
