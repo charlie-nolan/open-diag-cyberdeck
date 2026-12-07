@@ -2,6 +2,8 @@
 
 Blind evaluation of domain-tuned offline diagnostic models against the un-tuned stock base model on held-out multi-make diagnostic cases (`35` total cases across `21` makes: `18` Final Diagnosis Verdicts, `7` Ruled-Out Traps, and `10` Brainstorm Chats; zero training overlap).
 
+![A / B / C Executive Scorecard](benchmarks/benchmark_abc_scorecard.png)
+
 ## 1. Contenders Evaluated
 
 | Label | Model & Training Regime | Hardware & Time | Precision / LoRA Rank |
