@@ -43,10 +43,3 @@ source (`gm-pids ~/Downloads/GMT_PIDS_Rev_5.xlsx`); readings where the sources d
 PCMHammer's device-control ($AE) and unlock ($27) commands are not used. `kb` also takes DTC names from
 PCMHammer's code list for codes CHARM doesn't name.
 
-## Not done yet / known gaps
-- No factory service manual for the Tahoe (only CHARM). A Lemon zip can be added later like Subaru's plan.
-- `kb/build_subaru_kb.py` only recognises Subaru engine names in CHARM model strings, so Tahoe 4.8L and 5.3L pages
-  share one vehicle row until `build_subaru_kb_engine_names.patch` is applied (owned by "Databases and baked cards").
-  Re-run `kb` after it lands; `kb` always builds a fresh DB and keeps the previous one as `chevrolet.pre_<date>.db`.
-- Card baking: `extract_fixes.py` has a "on a Subaru" relevance prompt; it needs a make option before a Tahoe bake.
-- Tested offline only (fake CHARM, fake NHTSA zips, fake dumps, fake forum pages, simulated VPW truck).
