@@ -25,6 +25,11 @@ class TestRow52(unittest.TestCase):
         self.assertIn("Year=2003&", u)
         self.assertIsNone(row52.search_url("Honda", "12345", [2004], table=self.t))
 
+    def test_search_url_without_zip(self):
+        u = row52.search_url("Subaru", "", [2004], "Forester", table=self.t)
+        self.assertIn("ZipCode=&", u)
+        self.assertTrue(u.endswith("Distance="))
+
     def test_learn(self):
         got = row52.learn("https://row52.com/Search/?YMMorVin=YMM&Year=2004&MakeId=12&ModelId=345&V1=J", "Honda",
                           "Civic", path=self.path)
@@ -46,3 +51,22 @@ class TestRow52(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLocalSettings(unittest.TestCase):
+    def test_local_file_overrides_shared(self):
+        from parts_sourcing.settings import HERE, LOCAL_NAME, raw
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "sourcing.json"), "w") as f:
+            json.dump({"home_zip": "", "yard_radius_miles": 100, "alert_mail": {"user": "", "folder": "INBOX"}}, f)
+        self.assertEqual(raw(os.path.join(d, "sourcing.json"))["home_zip"], "")
+        with open(os.path.join(d, LOCAL_NAME), "w") as f:
+            json.dump({"home_zip": "12345", "alert_mail": {"user": "me@example.com"}}, f)
+        cfg = raw(os.path.join(d, "sourcing.json"))
+        self.assertEqual((cfg["home_zip"], cfg["yard_radius_miles"]), ("12345", 100))
+        self.assertEqual(cfg["alert_mail"], {"user": "me@example.com", "folder": "INBOX"})
+
+    def test_shipped_settings_have_no_location(self):
+        from parts_sourcing.settings import HERE, LOCAL_NAME, raw
+        with open(os.path.join(HERE, "sourcing.json")) as f:
+            self.assertEqual(json.load(f)["home_zip"], "")

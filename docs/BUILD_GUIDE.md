@@ -353,7 +353,7 @@ automatically when there's no RKLLM. To use an LLM desktop app or API instead, s
 - **CHARM picture server** (PC -> deck): edit and install `tools/charm-pics.service` as a systemd user unit, and set
   `pic_url` on the deck. When the GPU is free, it also reads chart pictures with the vision model.
 - **Launchers for closed tools:** add `"launchers": {"Ford": {"name": "FORScan", "cmd": "..."}}` to `app/config.json`.
-- **Parts sourcing:** set `home_zip` in `parts_sourcing/parts_sourcing/sourcing.json` for local store and yard links.
+- **Parts sourcing:** copy `parts_sourcing/parts_sourcing/sourcing.local.example.json` to `sourcing.local.json` (git-ignored) and set your `home_zip` for local store and yard links.
   Yard inventory alerts can read a mailbox (`alert_mail.py`). The password comes from an environment variable or
   a `chmod 600` file, never from the repo.
 - **GM extended live data:** `makes/make_pipeline.py <profile> gm-pids` builds the mode 22 list from PCMHammer.

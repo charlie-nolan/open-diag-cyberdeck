@@ -1,7 +1,7 @@
 """Row52 search links a person opens (QR code or button). Row52's terms forbid robots, so nothing here fetches it.
 
 The search URL takes a make id, an optional model id, a year or a year range ("2002-2008"), a ZIP and a distance in
-miles. Ids come from row52_ids.json (copied from searches made by hand). Without a model id the link lists every car of
+miles; with no ZIP set the link leaves ZipCode blank to fill in on Row52. Ids come from row52_ids.json (copied from searches made by hand). Without a model id the link lists every car of
 that make in those years, which is how all donor cars fit in one link: Row52 takes one model per search.
 """
 import json
@@ -30,8 +30,8 @@ def search_url(make, zip_code, years=(), model=None, distance=50, table=None):
     model_id = next((v for k, v in models.items() if model and k.lower() == model.lower()), "") if model else ""
     ys = sorted(set(int(y) for y in years))
     year = "" if not ys else str(ys[0]) if ys[0] == ys[-1] else f"{ys[0]}-{ys[-1]}"
-    q = {"YMMorVin": "YMM", "Year": year, "ZipCode": zip_code, "Page": 1, "ModelId": model_id, "MakeId": make_id,
-         "IsVin": "false", "Distance": distance}
+    q = {"YMMorVin": "YMM", "Year": year, "ZipCode": zip_code or "", "Page": 1, "ModelId": model_id, "MakeId": make_id,
+         "IsVin": "false", "Distance": distance if zip_code else ""}
     return f"{BASE}?{urllib.parse.urlencode(q)}"
 
 

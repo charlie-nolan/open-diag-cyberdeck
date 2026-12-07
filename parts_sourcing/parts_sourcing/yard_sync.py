@@ -31,7 +31,14 @@ VIN_LINK_RE = re.compile(r"/Vehicle/Index/([A-HJ-NPR-Z0-9]{17})\b", re.I)
 TITLE_RE = re.compile(r"/Vehicle/Index/[A-Z0-9]{17}[^>]*>\s*(?:<[^>]+>\s*)*((?:19|20)\d\d)\s+([^<]{2,80}?)\s*<", re.I)
 YARD_LINK_RE = re.compile(r"/Yards?/Detail/(\d+)[^>]*>\s*(?:<[^>]+>\s*)*([^<]{3,80}?)\s*<", re.I)
 YARD_TEXT_RE = re.compile(r"\b(PICK-n-PULL\s+[A-Z][A-Za-z .'-]{2,40}?)(?=\s{2,}|\s*\||\s+[A-Z][a-z]+,\s|$)")
-CITY_RE = re.compile(r"\b([A-Z][A-Za-z .'-]{2,30}),\s+(Illinois|Ohio|Texas|IL|OH|TX)\s*(\d{5})?")
+US_STATES = ("Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|"
+             "Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|"
+             "Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|"
+             "North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|"
+             "Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|"
+             "AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|"
+             "OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC")
+CITY_RE = re.compile(r"\b([A-Z][A-Za-z .'-]{2,30}),\s+(" + US_STATES + r")\b\s*(\d{5})?")
 ROW_RE = re.compile(r"\bRow\b\s*:?\s*([A-Za-z0-9-]{1,6})\b")
 ADDED_RE = re.compile(r"Added(?:\s+to\s+yard)?\s*:?\s*([A-Z][a-z]{2,8}\.?\s+\d{1,2},\s+\d{4})")
 ANY_DATE_RE = re.compile(r"\b([A-Z][a-z]{2}\s+\d{1,2},\s+\d{4})\b")
@@ -208,11 +215,8 @@ def store_decodes(con, decoded):
 
 
 def load_settings(path):
-    try:
-        with open(path) as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return {}
+    from .settings import raw
+    return raw(path)
 
 
 def main(argv=None):
@@ -232,7 +236,10 @@ def main(argv=None):
         print("Row52 crawl is off: Row52's terms forbid automated access. Use the Row52 QR link on the sheet, "
               "or set row52_crawl_allowed in sourcing.json once Row52 has said yes.")
         return 2
-    zip_code = a.zip or cfg.get("home_zip", "12345")
+    zip_code = a.zip or cfg.get("home_zip", "")
+    if not zip_code:
+        print("Set home_zip in sourcing.local.json or pass --zip.")
+        return 2
     miles = a.miles or cfg.get("yard_radius_miles", 100)
     db = os.path.expanduser(a.db or cfg.get("yards_db", Y.DEFAULT_DB))
     run_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")

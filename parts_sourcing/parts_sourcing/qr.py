@@ -26,7 +26,7 @@ def load_sites(path=None):
         return json.load(f)["tiers"]
 
 
-def links_for(part_number, zip_code="12345", sites=None):
+def links_for(part_number, zip_code="", sites=None):
     pn = part_number.strip().upper()
     subs = {"pn": urllib.parse.quote(pn), "pn_lc": urllib.parse.quote(pn.lower()),
             "q": urllib.parse.quote_plus(pn), "zip": urllib.parse.quote(zip_code)}
