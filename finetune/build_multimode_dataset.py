@@ -287,6 +287,66 @@ def safe_kb_ctx(make, model_hint, codes, query_text):
         return ""
 
 
+def _infer_make_model_year(vehicle_str):
+    ym = re.search(r"\b(19[89]\d|20[0-2]\d)\b", vehicle_str or "")
+    yr = int(ym.group(1)) if ym else None
+    low = (vehicle_str or "").lower()
+    mk = ""
+    for m in sorted(bdd.ALL_MAKES, key=len, reverse=True):
+        if re.search(rf"\b{m.replace('_', '[ _]')}\b", low):
+            mk = m
+            break
+    mod = ""
+    if mk:
+        dbp = os.path.join(KB_DIR, f"{mk}.db")
+        if os.path.isfile(dbp):
+            mod, db_yr = _resolve_model_year(dbp, vehicle_str)
+            yr = yr or db_yr
+    return mk, (mod or ""), yr
+
+
+def _wide_for_case(make, model, year, codes, syms, telem="", exclude_tid=None, cap=1200):
+    try:
+        dbp = os.path.join(KB_DIR, f"{make}.db") if make else None
+        own_db = dbp if (dbp and os.path.isfile(dbp)) else None
+        excl = ((own_db, exclude_tid),) if (own_db and exclude_tid) else ()
+        return CM.block(
+            KB_DIR, codes or [], "" if codes else (syms or ""),
+            embed=None, car_model=model or "", car_year=year,
+            exclude_threads=excl, cap=cap, own_db=own_db,
+            live=telem or "", tests=True, compact=True,
+        ) or ""
+    except Exception:
+        return ""
+
+
+_DEBATE_TEACHER_SYS = (
+    P.DEEP_SYSTEM
+    + "\n[FORMATTING RULE: Use exact plain-text headers 'IDEA:', 'FOR:', 'AGAINST:', 'COST:', 'WHAT SETTLES IT:' "
+    "without markdown '#' or '**'. Quote numbers and 'X to Y' ranges verbatim.]"
+)
+_WILDCARD_TEACHER_SYS = (
+    P.DEEP_SYSTEM
+    + "\n[FORMATTING RULE: Write exactly 5 numbered items '1. <cause>' followed by 'Clue: ...' and 'Test: ...' "
+    "without markdown '#' or '**'. Keep total output strictly under 520 words (concise Clue and Test lines). "
+    "Tag uncited details '(not in manual)' and cross-car causes '(across cars: mechanism, N threads)'. "
+    "Never invent specs, pins, page citations, first-hand anecdotes, or numerical measurements with units not in the prompt.]"
+)
+_CHAT_HINT = (
+    " Keep strictly under 175 words total (3-6 plain sentences, zero bullets or headings); "
+    "quote numbers and 'X to Y' ranges verbatim; never invent specs missing from the provided data."
+)
+
+
+def _chat_teacher_sys(ref_note=""):
+    base = P.FAST_SYSTEM + _CHAT_HINT
+    return _teacher_sys_with_ref(base, ref_note) if ref_note else base
+
+
+def _fast_tb():
+    return min(512, bdd.TEACHER_THINK_BUDGET) if bdd.TEACHER_THINK_BUDGET > 0 else 0
+
+
 _NOISY_THREAD_RE = re.compile(
     r"\b(whp|awhp|rwhp|dyno|forged internals|closed deck|build thread|bought .* good deal|"
     r"just bought|parting out|sold my|scrapped|totaled|junkyard bound|lol|meme)\b",
@@ -420,7 +480,7 @@ def build_youtube_pack(teacher, rng, limit=0):
 
         q = rng.choice(bdd.CHAT_FOLLOWUPS if dtcs else NOCODE_FOLLOWUPS)
         p_fast = P.chat_prompt(case_text, full_ctx, q)
-        ans_f = bdd.ollama_chat(teacher, _teacher_sys_with_ref(P.FAST_SYSTEM, findings), [{"role": "user", "content": p_fast}], temperature=0.25, num_predict=360, num_ctx=4096)
+        ans_f = bdd.ollama_chat(teacher, _chat_teacher_sys(findings), [{"role": "user", "content": p_fast}], temperature=0.25, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
         ok_f, why_f = validate_chat_v2(ans_f, p_fast)
         if ok_f:
             fast_out.append({
@@ -462,9 +522,14 @@ def build_nocode_pack(teacher, rng, per_make=7, max_total=0):
             """
         ).fetchall()
         rng.shuffle(cands)
-        got_d = got_f = 0
+        got_d = got_f = tried_make = 0
+        max_cands = 4 if max_total else 15
         for tid, year, model, engine, title, fix, comp, oq in cands:
             if got_d >= per_make and got_f >= per_make:
+                break
+            if max_total and len(deep_out) >= max_total and len(fast_out) >= max_total:
+                break
+            if tried_make >= max_cands:
                 break
             if is_holdout(make, f"{year} {model} {title}"):
                 continue
@@ -478,20 +543,25 @@ def build_nocode_pack(teacher, rng, per_make=7, max_total=0):
             kb_ctx = safe_kb_ctx(make, f"{year or ''} {model or ''}", [], sym_str)
             if not kb_ctx:
                 continue
+            tried_make += 1
+            wide = _wide_for_case(make, model or "", year, [], sym_str, exclude_tid=tid, cap=1100) if rng.random() < 0.70 else ""
+            kb_use = kb_ctx[:1900] if wide else kb_ctx
             comm_lines = ["[COMMUNITY REPORTS — Cross-Car Owner Observations (supporting hints only)]", f"Reported symptoms: {sym_str}"]
             if tests:
                 comm_lines.append("Diagnostic checks: " + "; ".join(tests))
             if comp and not _NOISY_THREAD_RE.search(comp):
                 comm_lines.append(f"Area reported in similar cases: {comp}")
-            full_ctx = f"{kb_ctx}\n\n" + "\n".join(comm_lines)
+            full_ctx = f"{kb_use}\n\n" + "\n".join(comm_lines)
             case_text = bdd.build_case_text(veh, [], "", sym_str, ruled_out=ruled_str)
+            if wide:
+                case_text = f"{case_text}\n{wide}"
             case_dict = {"dtcs": [], "ruled_out": ruled_str, "history": "", "vehicle": veh}
             ref = f"Comp={comp}; Fix={fix}"
 
-            if got_d < per_make:
+            if got_d < per_make and (not max_total or len(deep_out) < max_total):
                 p_deep = P.verdict_pass1_prompt("", case_text, full_ctx, most=3, flagged=False, gate=False)
                 ans_d = bdd.ollama_chat(teacher, _teacher_sys_with_ref(P.DEEP_SYSTEM, ref), [{"role": "user", "content": p_deep}], temperature=0.2, num_predict=920, num_ctx=4096)
-                ok_d, _ = bdd.validate_verdict(ans_d, p_deep, case_dict, expect_stop=False)
+                ok_d, why_d = bdd.validate_verdict(ans_d, p_deep, case_dict, expect_stop=False)
                 if ok_d:
                     deep_out.append({
                         "source": "nocode_deep", "make": make, "tid": tid,
@@ -500,10 +570,12 @@ def build_nocode_pack(teacher, rng, per_make=7, max_total=0):
                     got_d += 1
                     if len(deep_out) % 10 == 0:
                         write_jsonl(out_d_p, deep_out)
-            if got_f < per_make:
+                elif max_total:
+                    print(f"  [NC deep skip] {make}/{tid}: {why_d}", flush=True)
+            if got_f < per_make and (not max_total or len(fast_out) < max_total):
                 p_fast = P.chat_prompt(case_text, full_ctx, rng.choice(NOCODE_FOLLOWUPS))
-                ans_f = bdd.ollama_chat(teacher, _teacher_sys_with_ref(P.FAST_SYSTEM, ref), [{"role": "user", "content": p_fast}], temperature=0.25, num_predict=360, num_ctx=4096)
-                ok_f, _ = validate_chat_v2(ans_f, p_fast)
+                ans_f = bdd.ollama_chat(teacher, _chat_teacher_sys(ref), [{"role": "user", "content": p_fast}], temperature=0.25, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
+                ok_f, why_f = validate_chat_v2(ans_f, p_fast)
                 if ok_f:
                     fast_out.append({
                         "source": "nocode_fast", "make": make, "tid": tid,
@@ -512,6 +584,8 @@ def build_nocode_pack(teacher, rng, per_make=7, max_total=0):
                     got_f += 1
                     if len(fast_out) % 10 == 0:
                         write_jsonl(out_f_p, fast_out)
+                elif max_total:
+                    print(f"  [NC fast skip] {make}/{tid}: {why_f}", flush=True)
         conn.close()
         print(f"  [NO-CODE {make:14s}] d={got_d} f={got_f}", flush=True)
 
@@ -573,7 +647,7 @@ def build_stackexchange_pack(teacher, rng, target_d=120, target_f=150):
                     write_jsonl(out_d_p, deep_out)
         if len(fast_out) < target_f:
             p_f = P.chat_prompt(case_text, ctx, rng.choice(bdd.CHAT_FOLLOWUPS if dtcs else NOCODE_FOLLOWUPS))
-            ans_f = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_f}], temperature=0.25, num_predict=360, num_ctx=4096)
+            ans_f = bdd.ollama_chat(teacher, _chat_teacher_sys(), [{"role": "user", "content": p_f}], temperature=0.25, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
             ok_f, _ = validate_chat_v2(ans_f, p_f)
             if ok_f:
                 fast_out.append({
@@ -618,14 +692,26 @@ def build_debate_wildcard_handoff_pack(teacher, rng, v1_deep, target_debate=120,
             break
         ruled_in = _extract_case_field(case_text, "Verified good / ruled out")
         hist_in = _extract_case_field(case_text, "History")
+        veh_in = _extract_case_field(case_text, "Vehicle")
         dtcs = re.findall(r"\b[PBCUV][0-3][0-9A-F]{3}\b", case_text.upper())
-        case_dict = {"dtcs": dtcs, "ruled_out": ruled_in, "history": hist_in, "vehicle": _extract_case_field(case_text, "Vehicle")}
+        case_dict = {"dtcs": dtcs, "ruled_out": ruled_in, "history": hist_in, "vehicle": veh_in}
+        wide = ""
+        if getattr(P, "WIDE_TAG", "[ACROSS ALL CARS") not in case_text and rng.random() < 0.70:
+            mk, mod, yr = _infer_make_model_year(veh_in)
+            wide = _wide_for_case(
+                mk, mod, yr, dtcs,
+                _extract_case_field(case_text, "Symptoms"),
+                telem=_extract_case_field(case_text, "Live data"),
+                cap=1100,
+            )
+        case_use = f"{case_text}\n{wide}" if wide else case_text
+        ctx_use = ctx[:2200] if wide else ctx
 
         deb_ans = ""
         if n_deb < target_debate:
             q = rng.choice(DEBATE_QUESTIONS)
-            p_deb = P.debate_prompt(case_text, ctx, q or "What is causing the symptoms in this case?", asked=bool(q))
-            ans = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_deb}], temperature=0.25, num_predict=750, num_ctx=4096)
+            p_deb = P.debate_prompt(case_use, ctx_use, q or "What is causing the symptoms in this case?", asked=bool(q))
+            ans = bdd.ollama_chat(teacher, _DEBATE_TEACHER_SYS, [{"role": "user", "content": p_deb}], temperature=0.25, num_predict=750, num_ctx=4096)
             ok, _ = validate_debate(ans, p_deb)
             if ok:
                 deb_ans = ans.strip()
@@ -637,8 +723,8 @@ def build_debate_wildcard_handoff_pack(teacher, rng, v1_deep, target_debate=120,
 
         wild_ans = ""
         if n_wild < target_wild:
-            p_wild = P.wildcard_prompt(case_text, ctx, "What else could this be?")
-            ans = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_wild}], temperature=0.45, num_predict=820, num_ctx=4096)
+            p_wild = P.wildcard_prompt(case_use, ctx_use, "What else could this be?")
+            ans = bdd.ollama_chat(teacher, _WILDCARD_TEACHER_SYS, [{"role": "user", "content": p_wild}], temperature=0.45, num_predict=820, num_ctx=4096)
             ok, _ = validate_wildcard(ans, p_wild)
             if ok:
                 wild_ans = ans.strip()
@@ -656,7 +742,7 @@ def build_debate_wildcard_handoff_pack(teacher, rng, v1_deep, target_debate=120,
                 op_parts.append("Saved wildcard ideas (long shots the mechanic wanted kept): " + wild_ans[:900])
             opinions = "\n".join(op_parts)
             fmt = P.verdict_format_block(maint=False)
-            p_h = P.verdict_pass2_prompt("", case_text, ctx[:2600], plan1_ref, opinions, fmt)
+            p_h = P.verdict_pass2_prompt("", case_use, ctx_use[:2600], plan1_ref, opinions, fmt)
             ans_h = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_h}], temperature=0.15, num_predict=920, num_ctx=4096)
             ok_h, _ = bdd.validate_verdict(ans_h, p_h, case_dict, expect_stop=False, expect_opinion=True)
             if ok_h:
@@ -854,7 +940,7 @@ def build_field_curveballs_pack(teacher, rng, v1_fast, target_q=50, target_pivot
     rng.shuffle(qs)
     for idx, q in enumerate(qs[:target_q], 1):
         p = P.quick_question_prompt(q)
-        ans = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p}], temperature=0.25, num_predict=360, num_ctx=4096)
+        ans = bdd.ollama_chat(teacher, _chat_teacher_sys(), [{"role": "user", "content": p}], temperature=0.25, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
         ok, _ = validate_chat_v2(ans, p)
         if ok:
             out.append({
@@ -877,7 +963,7 @@ def build_field_curveballs_pack(teacher, rng, v1_fast, target_q=50, target_pivot
         case_text, ctx = m.group(1).strip(), m.group(2).strip()
         q = rng.choice(CURVEBALL_PIVOTS)
         p = P.chat_prompt(case_text, ctx, q)
-        ans = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p}], temperature=0.25, num_predict=360, num_ctx=4096)
+        ans = bdd.ollama_chat(teacher, _chat_teacher_sys(), [{"role": "user", "content": p}], temperature=0.25, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
         ok, _ = validate_chat_v2(ans, p)
         if ok:
             out.append({
@@ -1101,10 +1187,6 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
         P.DEEP_SYSTEM
         + "\n[FORMATTING & NUMBER RULE: Use exact plain-text headers without markdown '#' or '**' (use 'IDEA: ...', 'FOR:', 'AGAINST:', 'COST:', 'WHAT SETTLES IT:' or 'SUMMARY:', '=== ISSUE 1: ... ==='). Quote numbers and 'X to Y' ranges verbatim from CASE/TEST DRIVE LOG without converting 'X to Y' into 'X-Y'.]"
     )
-    td_sys_fast = (
-        P.FAST_SYSTEM
-        + " Keep under 190 words total; quote numbers and 'X to Y' ranges verbatim without converting 'X to Y' into 'X-Y'."
-    )
 
     for idx, ((pname, dtcs, syms, samples, physics_note), (make, veh)) in enumerate(combos, 1):
         if n_v >= target_deep and len(fast_out) >= target_fast and n_deb >= target_debate:
@@ -1136,7 +1218,16 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
         case_text = bdd.build_case_text(veh, dtcs, last_live, syms)
         case_text = case_text.replace("Live data:", "Live data (last reading of the test drive below):", 1)
         case_text += "\nTEST DRIVE LOG (a series of readings taken while driving, not one snapshot):\n" + drv_txt
-        full_ctx = kb_ctx
+        wide = ""
+        if rng.random() < 0.70:
+            dbp = os.path.join(KB_DIR, f"{make}.db")
+            mod, db_yr = _resolve_model_year(dbp, veh) if os.path.isfile(dbp) else (None, None)
+            wide = _wide_for_case(make, mod or veh, db_yr, dtcs, syms, telem=last_live, cap=1000)
+        if wide:
+            case_text = f"{case_text}\n{wide}"
+            full_ctx = kb_ctx[:1800]
+        else:
+            full_ctx = kb_ctx
         case_dict = {"dtcs": dtcs, "ruled_out": "", "history": "", "vehicle": veh}
 
         if n_v < target_deep:
@@ -1156,7 +1247,7 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
 
         if len(fast_out) < target_fast:
             p_f = P.chat_prompt(case_text, full_ctx, rng.choice(TESTDRIVE_CHAT_QS))
-            ans_f = bdd.ollama_chat(teacher, td_sys_fast, [{"role": "user", "content": p_f}], temperature=0.25, num_predict=360, num_ctx=4096)
+            ans_f = bdd.ollama_chat(teacher, _chat_teacher_sys(), [{"role": "user", "content": p_f}], temperature=0.25, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
             ok_f, why_f = validate_chat_v2(ans_f, p_f)
             if ok_f:
                 fast_out.append({
@@ -1258,7 +1349,7 @@ def build_workflow_pack(teacher, rng, target_sus=140, target_rerank=70, target_b
 
         if n_br < target_brief and wide:
             p_br = W.brief_prompt(case_no_wide, wide)
-            ans_br = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_br}], temperature=0.3, num_predict=360, num_ctx=4096)
+            ans_br = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_br}], temperature=0.3, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
             if validate_brief(ans_br, p_br)[0]:
                 fast_out.append({
                     "source": "field_brief", "make": make_slug,
@@ -1305,7 +1396,7 @@ def build_workflow_pack(teacher, rng, target_sus=140, target_rerank=70, target_b
                 if n_cu < target_cust and parsed_s:
                     pick = [dict(x, result="verified faulty during shop diagnostic check") for x in parsed_s[:rng.choice((1, 2))]]
                     p_cu = W.customer_prompt(veh, pick)
-                    ans_cu = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_cu}], temperature=0.25, num_predict=360, num_ctx=4096)
+                    ans_cu = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_cu}], temperature=0.25, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
                     if validate_customer(ans_cu, p_cu)[0]:
                         fast_out.append({
                             "source": "customer_summary", "make": make_slug,
@@ -1317,6 +1408,202 @@ def build_workflow_pack(teacher, rng, target_sus=140, target_rerank=70, target_b
             write_jsonl(out_d_p, deep_out)
             write_jsonl(out_f_p, fast_out)
             print(f"  [WORKFLOW {idx}/{len(cases)}] sus={n_sus}/{target_sus} rerank={n_rr}/{target_rerank} brief={n_br}/{target_brief} cust={n_cu}/{target_cust}", flush=True)
+
+    write_jsonl(out_d_p, deep_out)
+    write_jsonl(out_f_p, fast_out)
+    return deep_out, fast_out
+
+
+BRAINSTORM_ANGLES = [
+    ("hunch_pushback", "insisting on a plausible part-swap hunch for this car and asking whether to just replace it or what test proves it wrong"),
+    ("tool_limited", "asking how to check the top suspect using ONLY a basic multimeter and OBD2 code reader (no smoke machine, scope, or bidirectional scanner)"),
+    ("missing_spec", "asking for a specific torque spec, pinout number, wire color, or ohm spec related to this fault that is NOT shown in the FSM DATA excerpt"),
+    ("history_curveball", "adding a realistic shop curveball (recent aftermarket part swap, rain/warm-only symptom, or asking what swapping a matching relay/coil proves) and asking what to test next"),
+    ("wide_vs_car", "asking how the [ACROSS ALL CARS] pattern compares to this specific car's manual tree, readings, and design"),
+    ("physics_why", "asking why these specific codes, symptoms, or fuel trims show up together and what single quick test separates root causes"),
+]
+
+_SIM_Q_SYS = (
+    "You roleplay a working automotive technician messaging a diagnostic assistant mid-job. "
+    "Output ONLY the technician's plain-text message (1-2 natural sentences, no prefix like 'Mechanic:', no markdown, no surrounding quotes)."
+)
+
+
+def _clean_sim_q(raw):
+    t = re.sub(r"^(?:Mechanic|Technician|Tech|Question|Follow-?up|Q)\s*:\s*", "", (raw or "").strip(), flags=re.I)
+    t = re.sub(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+", "", t)
+    t = re.sub(r"\s+", " ", t).strip().strip("\"'`")
+    if not t or re.match(r"^(?:thinking process|thought|reasoning)\b", t, re.I):
+        return ""
+    sents = re.split(r"(?<=[.!?])\s+", t)
+    t = " ".join(sents[:2]).strip()
+    return t if 18 <= len(t) <= 480 else ""
+
+
+def _run_sim_q(teacher, user_prompt, num_predict=160):
+    raw = bdd.ollama_chat(teacher, _SIM_Q_SYS, [{"role": "user", "content": user_prompt}], temperature=0.6, num_predict=num_predict, num_ctx=4096, think_budget=0)
+    q = _clean_sim_q(raw)
+    if q:
+        return q
+    raw2 = bdd.ollama_chat(teacher, _SIM_Q_SYS, [{"role": "user", "content": user_prompt}], temperature=0.6, num_predict=num_predict, num_ctx=4096, think_budget=128)
+    return _clean_sim_q(raw2)
+
+
+def _sim_mechanic_question(teacher, angle, angle_desc, case_full, ctx):
+    u = (
+        f"CASE:\n{case_full[:1600]}\n\nFSM DATA EXCERPT:\n{ctx[:1200] or '(none)'}\n\n"
+        f"TASK ({angle}): Write one realistic mechanic Brainstorm question {angle_desc}. Keep it 1-2 short sentences."
+    )
+    return _run_sim_q(teacher, u, num_predict=160)
+
+
+def _sim_followup_question(teacher, case_full, q1, ans1):
+    u = (
+        f"CASE:\n{case_full[:1200]}\n\nYOUR FIRST QUESTION: {q1}\nASSISTANT ADVICE: {ans1.strip()[:450]}\n\n"
+        "TASK: Write the mechanic's follow-up message 15 minutes later reporting a realistic outcome from running the recommended check "
+        "(either it checked within normal spec / ruled out the easy suspect, or showed a specific unexpected clue from the case context) "
+        "and asking what to test or rule out next. Do NOT invent new DTCs. 1-2 short plain sentences."
+    )
+    return _run_sim_q(teacher, u, num_predict=160)
+
+
+def _sim_mode_question(teacher, kind, case_full):
+    focus = (
+        "comparing two competing plausible causes for this car and asking which explanation fits best"
+        if kind == "debate"
+        else "asking for subtle, unlikely root causes after obvious checks did not nail it"
+    )
+    u = (
+        f"CASE:\n{case_full[:1600]}\n\n"
+        f"TASK: Write a concise 1-sentence mechanic prompt {focus}."
+    )
+    return _run_sim_q(teacher, u, num_predict=160)
+
+
+def build_brainstorm_sim_pack(teacher, rng, target_single=110, target_multiturn=65, target_debate_q=30, target_wild_q=25, holdout_terms=None, max_cases=0):
+    out_d_p = os.path.join(DATA_DIR, "sft_brainstorm_deep.jsonl")
+    out_f_p = os.path.join(DATA_DIR, "sft_brainstorm_fast.jsonl")
+    if (
+        os.path.isfile(out_f_p) and len(load_jsonl(out_f_p)) >= min(40, target_single)
+        and os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= min(15, target_debate_q)
+    ):
+        print(f"[SKIP] Brainstorm sim pack already built ({out_f_p})", flush=True)
+        return load_jsonl(out_d_p), load_jsonl(out_f_p)
+
+    deep_out, fast_out = [], []
+    n_s = n_mt = n_deb = n_wild = tried = 0
+    cases = bdd.sample_raw_cases(rng, per_make_target=8 if target_single > 10 else 2, holdout_terms=holdout_terms or [])
+    rng.shuffle(cases)
+    if max_cases:
+        cases = cases[:max_cases]
+    print(f"\n=== [5e/6] Building Simulated-Mechanic Brainstorm + Wide-Then-Narrow Pack (single={target_single}, multi={target_multiturn}, debate_q={target_debate_q}, wild_q={target_wild_q}; pool={len(cases)}) ===", flush=True)
+
+    for idx, c in enumerate(cases, 1):
+        if n_s >= target_single and n_mt >= target_multiturn and n_deb >= target_debate_q and n_wild >= target_wild_q:
+            break
+        make_slug = c["make_slug"]
+        mod_clean = re.sub(rf"^{c['year']}\s+", "", (c["model"] or "").strip())
+        veh = f"{c['year']} {c['make']} {mod_clean}" + (f" {c['engine']}" if c.get("engine") else "")
+        if is_holdout(make_slug, veh):
+            continue
+        dbp = os.path.join(KB_DIR, f"{make_slug}.db")
+        if not os.path.isfile(dbp):
+            continue
+        telem = rng.choice(bdd.TELEM_SCENARIOS)[1] if rng.random() < 0.5 else ""
+        ruled = c.get("ruled_out") or ""
+        case_no_wide = bdd.build_case_text(veh, c["codes"], telem, c["symptoms"], ruled_out=ruled)
+        tid = c.get("thread_id") or c.get("tid")
+        use_wide = (rng.random() < 0.80) or (n_deb < target_debate_q) or (n_wild < target_wild_q)
+        wide = _wide_for_case(make_slug, mod_clean, c["year"], c["codes"], c["symptoms"], telem=telem, exclude_tid=tid, cap=1200) if use_wide else ""
+        case_full = f"{case_no_wide}\n{wide}" if wide else case_no_wide
+        kb_ctx = safe_kb_ctx(make_slug, f"{c['year']} {mod_clean}", c["codes"], c["symptoms"])
+        ot_txt = _owner_tests_text(dbp, mod_clean, c["year"], c["codes"], c["symptoms"], cap=600)
+        ctx = W.neutral_headers("\n\n".join(x for x in (kb_ctx[:1800], ot_txt) if x))
+        if not ctx and not wide:
+            continue
+
+        if n_s < target_single or n_mt < target_multiturn:
+            ang, ang_desc = BRAINSTORM_ANGLES[tried % len(BRAINSTORM_ANGLES)]
+            tried += 1
+            if ang == "wide_vs_car" and not wide:
+                ang, ang_desc = BRAINSTORM_ANGLES[-1]
+            q1 = _sim_mechanic_question(teacher, ang, ang_desc, case_full, ctx)
+            if q1:
+                p1 = P.chat_prompt(case_full, ctx, q1)
+                ans1 = bdd.ollama_chat(teacher, _chat_teacher_sys(), [{"role": "user", "content": p1}], temperature=0.25, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
+                ok1, why1 = validate_chat_v2(ans1, p1)
+                if ok1 and ang == "missing_spec" and not re.search(
+                    r"not in|not listed|not shown|don't have|do not have|isn't in|missing|no spec|no pinout|no torque|check the manual|\bfsm\b",
+                    ans1, re.I,
+                ):
+                    ok1, why1 = False, "missing_spec_no_refusal"
+                if ok1 and len(p1) + len(ans1) <= 12500:
+                    if n_s < target_single:
+                        fast_out.append({
+                            "source": "brainstorm_sim_fast", "angle": ang, "make": make_slug,
+                            "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p1}, {"role": "assistant", "content": ans1.strip()}],
+                        })
+                        n_s += 1
+                    if n_mt < target_multiturn:
+                        q2 = _sim_followup_question(teacher, case_full, q1, ans1)
+                        if q2:
+                            hist = [f"Mechanic: {q1}\nYou: {ans1.strip()[:600]}"]
+                            p2 = P.chat_prompt(case_full, ctx, q2, hist_lines=hist)
+                            ans2 = bdd.ollama_chat(teacher, _chat_teacher_sys(), [{"role": "user", "content": p2}], temperature=0.25, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
+                            ok2, why2 = validate_chat_v2(ans2, p2)
+                            if ok2 and len(p2) + len(ans2) <= 13000:
+                                fast_out.append({
+                                    "source": "brainstorm_multiturn_fast", "angle": ang, "make": make_slug,
+                                    "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p2}, {"role": "assistant", "content": ans2.strip()}],
+                                })
+                                n_mt += 1
+                            elif max_cases or idx <= 6:
+                                print(f"  [BS mt skip] {make_slug}: {why2}", flush=True)
+                        elif max_cases:
+                            print(f"  [BS q2 skip] {make_slug}: empty_q", flush=True)
+                elif max_cases or idx <= 6:
+                    print(f"  [BS t1 skip] {make_slug}/{ang}: {why1}", flush=True)
+            elif max_cases:
+                print(f"  [BS q1 skip] {make_slug}/{ang}: empty_q", flush=True)
+
+        if n_deb < target_debate_q and wide:
+            q_deb = _sim_mode_question(teacher, "debate", case_full)
+            if q_deb:
+                p_deb = P.debate_prompt(case_full, ctx, q_deb, asked=True)
+                ans_deb = bdd.ollama_chat(teacher, _DEBATE_TEACHER_SYS, [{"role": "user", "content": p_deb}], temperature=0.25, num_predict=820, num_ctx=4096)
+                ok_d, why_d = validate_debate(ans_deb, p_deb)
+                if ok_d and len(p_deb) + len(ans_deb) <= 13500:
+                    deep_out.append({
+                        "source": "brainstorm_debate_wide", "make": make_slug,
+                        "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_deb}, {"role": "assistant", "content": ans_deb.strip()}],
+                    })
+                    n_deb += 1
+                elif max_cases or idx <= 6:
+                    print(f"  [BS deb skip] {make_slug}: {why_d}", flush=True)
+            elif max_cases:
+                print(f"  [BS qdeb skip] {make_slug}: empty_q", flush=True)
+
+        if n_wild < target_wild_q and wide:
+            q_wild = _sim_mode_question(teacher, "wildcard", case_full)
+            if q_wild:
+                p_wild = P.wildcard_prompt(case_full, ctx, q_wild)
+                ans_wild = bdd.ollama_chat(teacher, _WILDCARD_TEACHER_SYS, [{"role": "user", "content": p_wild}], temperature=0.45, num_predict=860, num_ctx=4096)
+                ok_w, why_w = validate_wildcard(ans_wild, p_wild)
+                if ok_w and len(p_wild) + len(ans_wild) <= 13500:
+                    deep_out.append({
+                        "source": "brainstorm_wildcard_wide", "make": make_slug,
+                        "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_wild}, {"role": "assistant", "content": ans_wild.strip()}],
+                    })
+                    n_wild += 1
+                elif max_cases or idx <= 6:
+                    print(f"  [BS wild skip] {make_slug}: {why_w}", flush=True)
+            elif max_cases:
+                print(f"  [BS qwild skip] {make_slug}: empty_q", flush=True)
+
+        if idx % 10 == 0:
+            write_jsonl(out_d_p, deep_out)
+            write_jsonl(out_f_p, fast_out)
+            print(f"  [BRAINSTORM {idx}/{len(cases)}] s={n_s}/{target_single} mt={n_mt}/{target_multiturn} deb={n_deb}/{target_debate_q} wild={n_wild}/{target_wild_q}", flush=True)
 
     write_jsonl(out_d_p, deep_out)
     write_jsonl(out_f_p, fast_out)
@@ -1361,6 +1648,7 @@ def main():
         field_f = build_field_curveballs_pack(a.teacher, rng, v1_fast, target_q=2, target_pivots=2)
         td_d, td_f = build_testdrive_telemetry_pack(a.teacher, rng, target_deep=2, target_fast=2, target_debate=1, max_combos=12)
         wf_d, wf_f = build_workflow_pack(a.teacher, rng, target_sus=2, target_rerank=2, target_brief=2, target_cust=2, holdout_terms=HOLDOUT_TERMS, max_cases=12)
+        bs_d, bs_f = build_brainstorm_sim_pack(a.teacher, rng, target_single=2, target_multiturn=2, target_debate_q=1, target_wild_q=1, holdout_terms=HOLDOUT_TERMS, max_cases=16)
     else:
         yt_d, yt_f = build_youtube_pack(a.teacher, rng)
         nc_d, nc_f = build_nocode_pack(a.teacher, rng, per_make=a.per_make)
@@ -1370,9 +1658,10 @@ def main():
         field_f = build_field_curveballs_pack(a.teacher, rng, v1_fast)
         td_d, td_f = build_testdrive_telemetry_pack(a.teacher, rng)
         wf_d, wf_f = build_workflow_pack(a.teacher, rng, holdout_terms=HOLDOUT_TERMS)
+        bs_d, bs_f = build_brainstorm_sim_pack(a.teacher, rng, holdout_terms=HOLDOUT_TERMS)
 
-    deep_v2 = reformat_v1_deep(v1_deep) + yt_d + nc_d + se_d + modes_d + sop_d + td_d + wf_d
-    fast_v2 = reformat_v1_fast(v1_fast) + yt_f + nc_f + se_f + field_f + td_f + wf_f
+    deep_v2 = reformat_v1_deep(v1_deep) + yt_d + nc_d + se_d + modes_d + sop_d + td_d + wf_d + bs_d
+    fast_v2 = reformat_v1_fast(v1_fast) + yt_f + nc_f + se_f + field_f + td_f + wf_f + bs_f
     write_jsonl(os.path.join(DATA_DIR, "sft_deep_v2.jsonl"), deep_v2)
     write_jsonl(os.path.join(DATA_DIR, "sft_fast_v2.jsonl"), fast_v2)
 
@@ -1426,6 +1715,7 @@ def main():
         f"  Field /q+piv  : {len(field_f)}\n"
         f"  Test-Drive TD : deep={len(td_d)}, fast={len(td_f)}\n"
         f"  Workflow 4-md : deep={len(wf_d)}, fast={len(wf_f)}\n"
+        f"  Brainstorm sim: deep={len(bs_d)}, fast={len(bs_f)}\n"
         f"  sft_deep_v2   : {len(deep_v2)} rows\n"
         f"  sft_fast_v2   : {len(fast_v2)} rows\n"
         f"  calib_v2      : {len(calib_512)} RKLLM grq calibration cases",

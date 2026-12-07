@@ -168,6 +168,7 @@ def ollama_chat(model, system, messages, temperature=0.2, num_predict=700, num_c
             payload.update({
                 "temperature": temperature,
                 "max_tokens": int(num_predict),
+                "reasoning_budget_tokens": 0,
                 "chat_template_kwargs": {"enable_thinking": False},
             })
         endpoint = f"{base_url}/chat/completions"
