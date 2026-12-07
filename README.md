@@ -486,6 +486,7 @@ with its community layer and holds roughly 160,000 manual sections, 6,500 torque
 | `finetune/`, `colab/` | Optional deck-model fine-tuning: dataset parity builders, SFT + DPO scripts, RKLLM export and Colab notebooks ([finetune/README.md](finetune/README.md), [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md)) |
 | `sim/` | Offline simulators & model evaluation harnesses: 52-make fleet simulator (`fleet_sim.py`), offscreen Qt app harness & blind grader (`run_sim.py`, `blind_grade.py`), UI scenario loader (`scenario.py`), and `diagent/` manual-led test harness ([sim/README.md](sim/README.md)) |
 | `docs/SINGLE_CAR_LAPTOP.md` | One car on any laptop: build one car's DB (`tools/build_car_db.sh`), pick a model backend, plug in a cable |
+| `docs/CAR_LINK_AND_SIMULATORS.md` | The OBD and Subaru SSM scripts, the simulated cars they are tested against, and why each one exists |
 | `docs/BUILD_GUIDE.md` | Step-by-step build: hardware, OS, models, databases, first scan |
 | `docs/DESIGN_HISTORY.md` | How the design evolved: origin, timeline, every idea's versions, dead ends, key decisions |
 
