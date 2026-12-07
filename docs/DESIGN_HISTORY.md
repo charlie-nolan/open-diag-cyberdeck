@@ -1,6 +1,6 @@
 # Design history
 
-*Covers the idea's roots from June 2026, then early October 2026 (first planning chats) to 11 November 2026.*
+*Covers the idea's roots from June 2026, early October 2026 to 11 November 2026, plus a December 2026 addendum covering the 8-screen workflow, wide-then-narrow cross-make reasoning, Qwen4 reasoning-budget tuning, and multi-stage v2 fine-tuning.*
 
 I started with an offline diagnostic deck for older Subarus, built around an Orange Pi 5, local language models and my own car's known fault as the test case. The deck itself began as a side quest: I wanted a useful reason to run a local-model experiment of mine on that board (see [Where it started](#where-it-started)). Today it is a multi-make tool: one cited SQLite database per make, a two-model app on the deck, bigger models on my PC when it's reachable, and strict rules about sources and car safety. What changed most is how I treat data: after finding that early AI-drafted tables were invented, everything now has to cite a real source, and an empty answer beats a wrong one.
 
@@ -534,6 +534,20 @@ I worked the design through with AI assistants as a sounding board and reference
 - **D20** (Nov 8) Automatic grounding check on every number in an answer.
 - **D21** (Nov 8) Wildcard: long-shot ideas allowed, facts must be cited.
 - **D22** (Nov 8) Battery gauge with safe shutdown; small UPS for pack swaps.
+- **D24** (Dec 2026) Split monolithic Final Diagnosis into an 8-screen Suspects-to-Repair-Plan workflow (`4. SUSPECTS` -> dual `5. REPAIR PLAN` with `RepairPlanScreen`, `Office / Customer` tab, HTML/Office packet export, and legacy `MODEL VERDICT (the old way)` preserved) — see [ADR-0016](adr/0016-workflow-wide-then-narrow.md).
+- **D25** (Dec 2026) Wide-then-narrow cross-make retrieval (`app/cross_make.py`) + evidence-on-merits weighting so shared OBD-II physics informs Suspects and Brainstorm before narrowing to vehicle specs.
+- **D26** (Dec 2026) Deterministic `[R1]`..`[Rn]` short refs, KV prefix reuse (`p2.startswith(p1)`), and `4K Deck` mode (`app/workflow.py`) + CHARM `labor_ops()` normalization.
+- **D27** (Dec 2026) Explicit `reasoning_budget_tokens` (`1536` Suspects default, `768`/`<=512` distillation) + MoE `MTP k=1`, `-fitt 640`, `q8_0` KV tuning on `Qwen4-35B-A3B` via `llama-server` — see [ADR-0017](adr/0017-qwen4-reasoning-and-distillation.md).
+- **D28** (Dec 2026) Multi-stage `CPT -> All-Modes SFT v2 -> Live OPD+DPO -> 0.70/0.30 Soup` distillation across 9 packs + 512-case 28-mode calibration (`Qwen3-4B-Diag-Pro`, `Qwen3.5-9B-Diag-Pro`).
+
+---
+
+## December 2026 Addendum: Guided Workflow, Wide-Then-Narrow & Multi-Stage Distillation
+
+Between November benchmarks and early December 2026, live testing exposed a clear ceiling in single-shot diagnosis and un-tuned small models:
+1. **8-Screen Guided Workflow & Deterministic Layer (`app/workflow.py`, `app/cross_make.py`):** Rather than forcing one 150-second monolithic pass to rank causes, pick checks, format procedures, and write customer notes at once, Screen 4 (`4. SUSPECTS`) ranks candidates with `[R1]`..`[Rn]` citations and lets mechanics re-rank iteratively as live measurements come in (`p2.startswith(p1)` reusing the `llama.cpp` prompt prefix cache). Confirmed suspects hand off cleanly to dual Screen 5 (`5. REPAIR PLAN`), which extracts matching FSM procedures (`procedure_candidates`), tool lists, normalized CHARM labor ops (`labor_ops()`), HTML repair packs, Office job packets, and zero-price-hallucination customer explanations while keeping `MODEL VERDICT (the old way)` available alongside it.
+2. **Wide-Then-Narrow + Evidence-on-Merits Reasoning:** Generic OBD-II failures (`P0171`, `P0300`, `P0420`, charging/cooling dynamics) follow identical physical laws across makes. `app/cross_make.py` pulls verified cross-make mechanisms and owner checks *before* zooming into chassis-specific FSM excerpts (`auto_wide`, `auto_wide_brief`, `_wide_start`), while live tests and verified checks weigh hypotheses on their merits.
+3. **Qwen4 `llama-server` & Balanced Distillation (`docs/BENCHMARK_QWEN4.md`, `finetune/`, `colab/`):** Replacing coarse `reasoning_effort: "low"` with explicit `reasoning_budget_tokens` (`1536` for Suspects) cut `5`-case latency from `233.2s` median (with `7` truncated `REPAIR` fields) down to `87.9–123.5s` (`5/5` complete, `0` cut-offs, `0` bad citations), paired with `MTP k=1`, `-fitt 640`, and `q8_0` KV cache on 8 GB VRAM. That same Qwen4 backend now serves as the teacher (`--teacher-think-budget 768` / `_fast_tb() <= 512`) across all 9 dataset packs in `finetune/build_multimode_dataset.py` (including synthetic test-drive telemetry and 5-angle simulated mechanic brainstorm conversations) feeding the 4-stage `CPT -> SFT -> Live OPD+DPO -> Soup` pipeline in `colab/cyberdeck_colab_multistage_finetune.ipynb`.
 
 ---
 

@@ -202,3 +202,31 @@ python tools/verdict_ab.py run qwen4-35b-q4 --openai http://127.0.0.1:8080/v1 --
 python tools/verdict_ab.py sheet      # issue names per case, for grading
 python tools/ab_charts.py             # needs matplotlib
 ```
+
+---
+
+## Suspects & 8-Screen Workflow Tuning (2026-12-06)
+
+After moving to the 8-screen workflow ([ADR-0016](adr/0016-workflow-wide-then-narrow.md)) and running `Qwen4-35B-A3B` via OpenAI-compatible `llama-server` (`home_api="llamacpp"`), initial Suspects tests revealed that passing coarse `reasoning_effort: "low"` without an explicit `reasoning_budget_tokens` cap allowed long internal thinking chains to consume output tokens and trigger Suspect card truncation.
+
+### Suspects Reasoning-Budget Sweep (5 Multi-Make Cases)
+
+| Configuration | Completion & Integrity | Latency | Notes |
+|---|---|---|---|
+| Unbounded `reasoning_effort: "low"` *(before `reasoning_budget_tokens` wiring)* | `7` missing `REPAIR` fields, `1` zero-suspect failure (`honda_3113`) | `233.2s` median (`303.9s` max) | Uncapped thinking ran past card generation budget |
+| `think_budget=2048` | `3/5` complete (`2/5` cut off) | Reduced vs uncapped | Remaining card cut-offs hit `num_predict` limit |
+| **`think_budget=1536` *(shipped `suspects_think_budget` default)*** | **`5/5` complete (`0` cut-offs, `0` bad citations)** | **`87.9–123.5s`** | `honda_3113` `120.7s` (`5/5`), `mercedes_430` `106.0s` (`5/5`), `volvo_466` `87.9s` (`4/4`), `tahoe_03` `112.8s` (`5/5`), `camry_07` `123.5s` (`5/5`) |
+
+### Live Verification Across All 4 Workflow Modes (`qwen4-35b-q4`)
+
+| Workflow Mode | Prompt / Role | Verified Timing & Token Metrics | Quality & Prefix-Cache Result |
+|---|---|---|---|
+| `suspects_rerank` | `4. SUSPECTS` re-rank (`p2.startswith(p1)`) | `93.5s` / `105.8s`, `prompt_ms ~2404–2439ms` | `bad=0`; verified KV prefix reuse avoids recomputing unchanged manual context |
+| `suspects_deck_4k` | `4K Deck` mode (`<= 4096` total tok) | `29.7s` / `29.6s` (`2757` / `2644` total tokens) | `cut=0`, `bad=0`; fits comfortably inside 4K deck NPU budget |
+| `customer_summary` | `5. REPAIR PLAN` -> `Office / Customer` tab | `6.7s` / `4.8s` (`138w` / `113w`) | `0` hallucinated `$` prices; plain-English shop summary |
+| `field_brief` | `3. BRAINSTORM / CHAT` 1-page Brief | `camry_07` `10.8s` (`212w`) | `0` faithfulness issues |
+
+### Summary of Companion Hardware & Distillation Settings
+
+- **MoE speculative decode & 8 GB VRAM (`llama-server`):** Keep `MTP k=1` (`+10–11%` median, `+21–22%` code; `k=2/3` regresses as the CPU-offloaded expert union grows with $1 - (1 - 8/256)^{k+1}$), set `-fitt 640` + `q8_0` KV cache to prevent `h_nextn` CUDA Graph OOMs (`7.33–7.34 GiB` peak VRAM, passing `3/3` on the 12K-token needle check), and use `--lazy-mode off` on `Q4` (`~40.0 tok/s`) vs `auto` on `Q6` (`~33.6–34.1 tok/s`).
+- **Distillation teacher configuration:** `finetune/build_multimode_dataset.py` drives Qwen4 via `--teacher-api openai --teacher-think-budget 768` (`_fast_tb()` capped at `<= 512`, and `0`/`128` fallback for simulated mechanic questions), stripping `<think>` before serialization into the multi-stage edge training set ([FINETUNING_PIPELINE.md](FINETUNING_PIPELINE.md), [ADR-0017](adr/0017-qwen4-reasoning-and-distillation.md)).

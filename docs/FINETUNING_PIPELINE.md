@@ -1,8 +1,10 @@
 # Cyberdeck Prompt Architecture, Multi-Stage Fine-Tuning & RKLLM Edge Deployment
 
 This document explains the architectural reasoning behind two coupled upgrades to the Open Diagnostic Cyberdeck:
-1. **Unifying and rebalancing all runtime prompts (`app/ui/prompts.py`)** before fine-tuning so every screen, verifier, and model role reinforces the others.
-2. **A multi-stage domain post-training and edge-quantization pipeline** (`CPT -> Multi-Mode SFT -> Live On-Policy Critique & DPO -> RKLLM W8A8_G128 / W8A8`) tailored specifically to running offline on an Orange Pi 5 (RK3588 NPU; with optional `RK3576` `W4A16_G128` support).
+1. **Unifying and rebalancing all runtime prompts (`app/ui/prompts.py` + `app/workflow.py`)** before fine-tuning so every screen, verifier, and model role reinforces the others.
+2. **A multi-stage domain post-training and edge-quantization pipeline** (`CPT -> All-Modes SFT v2 -> Live On-Policy Critique & DPO -> 0.70/0.30 Model Soup -> RKLLM W8A8_G128 / W8A8`) tailored specifically to running offline on an Orange Pi 5 (`RK3588` NPU; with `RK3576` `W4A16_G128` support).
+
+> **Hands-on Guides:** For script-by-script dataset internals and Qwen4 teacher flags, see [finetune/README.md](../finetune/README.md). For Google Antigravity + Gemini tier eligibility, Colab GPU setup, and cloud notebooks, see [colab/README.md](../colab/README.md). For runtime Qwen4 tuning decisions, see [ADR-0017](adr/0017-qwen4-reasoning-and-distillation.md).
 
 ---
 
@@ -21,11 +23,14 @@ The original GUI prompts evolved piecemeal before the 27-make diagnostic databas
 |---|---|---|---|
 | **Intake Summary** | `intake_summary_prompt` | `fast` (`temp=0.1`) | Deterministic 3-line extraction from voice transcription |
 | **Quick Question `/q`** | `quick_question_prompt` | `fast` | Decoupled from vehicle `CASE` for impromptu field questions |
-| **Brainstorm / Chat** | `chat_prompt` | `fast` | Deduplicated rules; balances depth against fast interactive NPU response |
-| **`/debate`** | `debate_prompt` | **`deep`** (`debate_model`) | Moved to `DEEP_SYSTEM` so the larger model weighs 2-3 competing causes + decisive separating test without picking a winner |
-| **`/wildcard`** | `wildcard_prompt` | `deep` (`temp=0.7`) | 5 unlikely-but-physically-possible causes grounded in `[FSM/CHARM]` citations or explicit `(not in manual)` tags; checked by `wildcard_check.py` |
-| **Final Diagnosis** | `verdict_pass1_prompt` / `verdict_pass2_prompt` | `deep` (`temp=0.0`) | First-class no-code/symptom-only diagnosis, explicit `Saved debate` & `Saved wildcard` weighing rules, and automatic **1-shot verdicts** for fine-tuned `*-Diag*` models (`_steps_mode` keeps multi-step `verdict_steps` for stock un-tuned models) |
-| **Repair SOP** | `sop_prompt` | `deep` | Grounded strictly in deterministic DB `SPECS` (`see FSM` whenever a spec is missing) |
+| **Brainstorm / Chat & Sim** | `chat_prompt` | `fast` (`brainstorm_sim_fast`, `brainstorm_multiturn_fast`) | Deduplicated rules + 5-angle simulated mechanic Q&A (`BRAINSTORM_ANGLES`) & 2-turn `CONVERSATION SO FAR:` follow-ups with ~80% wide injection |
+| **Field Brief (`3. BRAINSTORM / CHAT`)** | `brief_prompt` (`app/workflow.py`) | `fast` (`field_brief`) | Concise 1-page shop handoff summary grounded in `[R1]`..`[Rn]` |
+| **`/debate`** | `debate_prompt` | **`deep`** (`debate`, `brainstorm_debate_wide`, `testdrive_debate`) | Moved to `DEEP_SYSTEM` so the larger model weighs competing causes + decisive separating test without picking a winner; includes ~70–80% wide injection |
+| **`/wildcard`** | `wildcard_prompt` | `deep` (`wildcard`, `brainstorm_wildcard_wide`, `temp=0.7`) | 5 unlikely-but-physically-possible causes grounded in `[R#]`/`[FSM/CHARM]` citations or explicit `(not in manual)` tags; checked by `wildcard_check.py` |
+| **Suspects / Re-Rank (`4K Deck`)** | `suspects_prompt` (`app/workflow.py`) | `deep` (`suspects_deck_4k`, `suspects_rerank`, `suspects_think_budget=1536`) | Wide-then-narrow cross-make mechanisms (`app/cross_make.py`) + target FSM/threads numbered `[R1]`..`[Rn]`, evidence-on-merits ranking, and KV prefix reuse (`p2.startswith(p1)`) |
+| **Customer Explanation (`5. REPAIR PLAN`)** | `customer_prompt` (`app/workflow.py`) | `fast` (`customer_summary`) | Plain-English explanation for the `Office / Customer` tab; strictly forbids fabricated `$` prices |
+| **Final Diagnosis *(Legacy Screen 5)*** | `verdict_pass1_prompt` / `verdict_pass2_prompt` | `deep` (`temp=0.0`) | First-class no-code/symptom-only diagnosis, explicit `Saved debate` & `Saved wildcard` weighing rules, and automatic **1-shot verdicts** for fine-tuned `*-Diag*` models (`_steps_mode` keeps multi-step `verdict_steps` for stock un-tuned models) |
+| **Repair SOP** | `sop_prompt` | `deep` (`sop`) | Grounded strictly in deterministic DB `SPECS` (`see FSM` whenever a spec is missing) |
 
 ---
 
@@ -63,20 +68,22 @@ flowchart LR
   - Accepted master-tech YouTube diagnostic walkthrough transcripts
 - **Why gentle LR (`2e-5`) + 10% SFT replay:** Bakes cross-vehicle failure priors (how ignition coils, vacuum leaks, fuel trims, grounds, and chronic platform defects behave across makes) into the weights without eroding instruction-following fidelity.
 
-### Stage 1 — Multi-Mode SFT with Baked-In Debate & Wildcard Logic (`finetune/build_multimode_dataset.py`)
-- **Why train all modes together in one shuffled stage:** Running a separate community-talk pass *after* structured verdict tuning causes catastrophic forgetting and format drift. Shuffling all modes into one Stage 1 pass—using the exact prompts from `app/ui/prompts.py` and `app/verdict_steps.py`—teaches clean context switching: natural mechanic reasoning in Brainstorm / `/q` and strict structured rigor in Final Diagnosis / SOP.
-- **Why explicitly distill `/debate`, `/wildcard`, and internal diagnostic logic:** Rather than relying on fragile prompt engineering at inference time, distilling high-capacity teacher reasoning directly on `/debate` (weighing competing hypotheses + decisive separating tests), `/wildcard` (non-obvious cross-system interactions strictly checked by `wildcard_check.py`), no-code mechanical troubleshooting, YouTube walkthroughs, and driveway `/q` curveballs bakes structured diagnostic logic directly into the offline weights.
-- **Hard verification gates:** Every training sample must pass `app/faithfulness.py`, `app/answer_check.py`, or `app/wildcard_check.py` before entering the dataset.
+### Stage 1 — Multi-Mode SFT with Baked-In Debate, Wildcard & Workflow Logic (`finetune/build_multimode_dataset.py`)
+- **Why train all modes together in one shuffled stage:** Running a separate community-talk pass *after* structured verdict tuning causes catastrophic forgetting and format drift. Shuffling all **9** v2 packs (`youtube`, `nocode`, `stackexchange`, `debate_wildcard_handoff`, `sop`, `field_curveballs`, `testdrive_telemetry` across `10` physical patterns, `workflow`, and `brainstorm_sim` across `5` simulated-mechanic `BRAINSTORM_ANGLES`) together with reformatted v1 records in one Stage 1 pass—using the exact prompts from `app/ui/prompts.py`, `app/workflow.py`, `app/cross_make.py`, and `app/verdict_steps.py`—teaches clean context switching: natural mechanic reasoning in Brainstorm / `/q`, cross-make wide-then-narrow synthesis (`~70–80%` wide injection), and strict structured rigor in Suspects, Field Brief, Customer Summary, and Repair SOPs.
+- **Qwen4 Teacher Configuration & Balanced Thinking Budgets:** `build_multimode_dataset.py` drives `Qwen4-35B-A3B` via `--teacher-api openai` (`llama-server`) with balanced `--teacher-think-budget` (`768` for deep/workflow/debate/wildcard calls, `_fast_tb()` capped at `<= 512` for fast/brief/customer/chat calls, and `0` with `128` fallback in `_run_sim_q()`), stripping `<think>` traces before saving crisp direct answers for edge models.
+- **Hard verification gates:** Every training sample must pass `app/faithfulness.py`, `app/answer_check.py`, `app/wildcard_check.py`, or `app/workflow.py` (`parse_suspects`, `validate_brief`, `validate_customer`, etc.) before entering the dataset.
 
 ### Stage 2 — Live On-Policy Student Critique & Fresh DPO (`colab/cyberdeck_colab_multistage_finetune.ipynb`)
-- **Why live on-policy critique after Stage 1:** Static preference pairs collected from an un-tuned stock model quickly go stale once CPT and SFT reshape the model's behavior. Stage 2 runs the newly merged Stage 1 model itself across tough Verdict, Debate, Wildcard, No-Code, and SOP probes, flags every remaining hallucination or formatting slip programmatically with `faithfulness.check()` and `wildcard_check.check()`, pairs those live failures (`rejected`) against verified teacher gold answers (`chosen`), and runs fresh DPO (`beta=0.1`) targeting *that exact model's* residual weaknesses.
+- **Why live on-policy critique after Stage 1:** Static preference pairs collected from an un-tuned stock model quickly go stale once CPT and SFT reshape the model's behavior. Stage 2 runs **180 live probe rollouts** from the newly merged Stage 1 model itself across all workflow and chat modes (`suspects*`, `field_brief`, `customer_summary`, `brainstorm_*`, `debate`, `wildcard`, `verdict_handoff`, `sop`, No-Code), flags every remaining hallucination, ungrounded number, fabricated `$` price, or formatting slip programmatically with `faithfulness.check()`, `wildcard_check.check()`, and `workflow`, pairs those live failures (`rejected`) against verified teacher gold answers (`chosen`), and runs fresh DPO (`r=16`, `lora_alpha=32`, `lr=1e-5`, `beta=0.1`) targeting *that exact model's* residual weaknesses.
 
-### Stage 3 — Edge-NPU Checkpoint Blending & Per-Model RKLLM Calibration (`tools/export_qwen3_rkllm.py`)
-- **Why optimize explicitly for RKLLM deployment:** Quantizing to edge NPU precision can erode BF16 accuracy if calibrated on mismatched chat templates or generic text. Stage 3 saves `Stage1_SFT`, `Stage2_DPO`, and a shard-by-shard FP32-accumulated `70/30` **Model Soup** blend, then exports to `W8A8_G128` / `W8A8` (`RK3588`) or `W4A16_G128` (`RK3576`) using a **512-case stratified multi-mode Cyberdeck calibration set** rendered through each model's own ChatML template (`--calib-json`).
+### Stage 3 — Edge-NPU Checkpoint Blending & 512-Case Stratified RKLLM Calibration (`colab/cyberdeck_colab_export_rkllm.ipynb`)
+- **Why optimize explicitly for RKLLM deployment:** Quantizing to edge NPU precision can erode BF16 accuracy if calibrated on mismatched chat templates or generic text. Stage 3 saves `Stage1_SFT`, `Stage2_DPO`, and a shard-by-shard FP32-accumulated `0.70` DPO + `0.30` SFT **Model Soup** blend (preserving DPO strictness without sacrificing SFT breadth), then exports `Qwen3-4B-Diag-Pro` and `Qwen3.5-9B-Diag-Pro` to `W8A8_G128` / `W8A8` (`RK3588`) or `W4A16_G128` (`RK3576`) using **`calibration_prompts_v2.json` — a 512-case stratified multi-mode calibration pack** spanning **28 buckets** (26 explicit v2 `source` modes + reformatted v1 deep/fast) rendered through each model's ChatML template.
 
 ---
 
-## 4. Benchmarks & Colab RKLLM Export
+## 4. Deeper Documentation, Notebooks & Benchmarks
 
-- **Blind Multi-Make Benchmark Results & Charts:** See [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) for the v1 blind holdout comparison (`Stock Base` vs `Local QLoRA r=32` vs `Colab A100 BF16 r=64`), training convergence curves (`4B` and `Qwen3.5-9B`), and simulated RK3588 NPU final-question latency.
-- **Colab Batch RKLLM v1.3.1 Exporter:** See [colab/cyberdeck_colab_export_rkllm.ipynb](../colab/cyberdeck_colab_export_rkllm.ipynb) for GPU/High-RAM batch conversion of Drive checkpoints to `RK3588` `.rkllm` binaries with compact domain calibration and `drive.flush_and_unmount()` safety.
+- **Dataset Scripts & Teacher Details:** [finetune/README.md](../finetune/README.md) — deep handbook covering all 6 scripts, all 9 SFT packs, zero-leakage wide-then-narrow exclusions, verifiers, and `calibration_prompts_v2.json`.
+- **Google Antigravity + Gemini Tiers & Colab GPUs:** [colab/README.md](../colab/README.md) — onboarding guide for Gemini Pro/Ultra users, Drive checkpoint layout, 4-stage training (`cyberdeck_colab_multistage_finetune.ipynb`), and batch RKLLM v1.3.1 export (`cyberdeck_colab_export_rkllm.ipynb`).
+- **Blind Multi-Make Benchmark Results & Charts:** [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) & [BENCHMARK_QWEN4.md](BENCHMARK_QWEN4.md) — v1 blind holdout comparison (`Stock Base` vs `Local QLoRA` vs `Colab A100 BF16`) and Qwen4 Suspects/workflow tuning (`1536` think budget, `MTP k=1`, `-fitt 640`).
+- **Design Decisions:** [ADR-0016](adr/0016-workflow-wide-then-narrow.md) & [ADR-0017](adr/0017-qwen4-reasoning-and-distillation.md).

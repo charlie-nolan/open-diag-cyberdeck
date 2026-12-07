@@ -15,3 +15,5 @@
 | [0013](0013-team.md) | Team mode (team/, teamdeck/) |
 | [0014](0014-tools.md) | Build and deck tools (tools/) |
 | [0015](0015-nhtsa-scrapers.md) | NHTSA and Reddit loaders (kb/sources/) |
+| [0016](0016-workflow-wide-then-narrow.md) | 8-screen Suspects-to-Repair-Plan workflow, wide-then-narrow retrieval, and deterministic helpers |
+| [0017](0017-qwen4-reasoning-and-distillation.md) | Qwen4 reasoning_budget_tokens control, 8 GB MoE server tuning, and balanced distillation |

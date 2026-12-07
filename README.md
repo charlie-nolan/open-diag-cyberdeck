@@ -17,7 +17,21 @@ knowledge database per make (`kb/subaru.db`, `kb/chevrolet.db`, ...), and builde
 
 **What's in here.** One app, **Cyberdeck Home** (`app/`, run `cd app && ../venv/bin/python cyberdeck_gui.py`,
 add `--home` to use the PC's models). **Team mode** (`teamdeck/` + `team/`) is an optional way to run the same
-app with several PC models working each case together. Everything else is the builders that make its databases.
+app with several PC models working each case together. Everything else is the builders that make its databases,
+plus an optional multi-stage fine-tuning and RKLLM NPU export pipeline (`finetune/` & `colab/`).
+
+### Deep-Dive Documentation
+
+Want the fine engineering details behind how every piece fits together?
+
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — End-to-end DB build pipeline, retrieval, and system architecture
+- **[docs/DESIGN_HISTORY.md](docs/DESIGN_HISTORY.md)** — Origin story, chronological evolution, dead ends, and key decisions (`D1`–`D28`)
+- **[docs/adr/README.md](docs/adr/README.md)** — Architecture Decision Records (`0001`–`0017`), including [ADR-0016 (8-Screen Workflow & Wide-Then-Narrow)](docs/adr/0016-workflow-wide-then-narrow.md) and [ADR-0017 (Qwen4 Reasoning Budgets & Distillation)](docs/adr/0017-qwen4-reasoning-and-distillation.md)
+- **[docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md)** — Mode routing and `CPT -> All-Modes SFT v2 -> Live OPD+DPO -> Soup` architecture
+- **[finetune/README.md](finetune/README.md)** — Deep handbook for all 6 dataset scripts, all 9 SFT packs, deterministic verifiers, Qwen4 teacher budgets, and the 512-case RKLLM calibration pack
+- **[colab/README.md](colab/README.md)** — **Google Antigravity + Gemini Tiers & Colab GPUs onboarding guide**, Drive checkpoint workflow, 4-stage training, and `RK3588` / `RK3576` RKLLM v1.3.1 export
+- **[docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md)** & **[docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md)** — Live Qwen4 Suspects/workflow tuning and multi-make blind evaluation benchmarks
+- **[docs/BUILD_GUIDE.md](docs/BUILD_GUIDE.md)**, **[docs/COMMUNITY_DATA.md](docs/COMMUNITY_DATA.md)**, **[docs/TEAM_MODE.md](docs/TEAM_MODE.md)** — Hardware parts & build, community extraction audits, and multi-agent team mode
 
 ### No Orange Pi? Try it on a laptop with one car
 
@@ -175,13 +189,14 @@ Two apps share the same databases and can be used independently:
 
 | Screen | What it does |
 |---|---|
-| Intake & Scan | Car, codes, symptoms and notes (typed or dictated), READ CAR, TEST DRIVE, LOAD DRIVE FILE |
-| Maintenance | A checklist of the routine maintenance the factory schedule calls for over the past 25,000 miles at this car's mileage, read straight from the manual's service-interval pages (no model involved). Tick off what's been done and what you're doing today; the ticks are remembered on the car's next visit |
-| Chat | A brief, conversational back-and-forth that already knows the case and is grounded in the factory manual. If you propose a cause, it weighs it on the evidence (what fits, what doesn't, the quickest test) instead of just agreeing. Slash commands: `/torque`, `/fluids`, `/fsm`, `/part`, `/common`, `/chart`, `/debate`, `/wildcard`, `/save` and more |
-| Final Diagnosis | Most likely cause, what rules out the rest, and the next test. Multi-tab, with owner-reported ideas listed last and labelled "ideas only". **THINK HARDER** reruns it on a reasoning model that also reviews the first plan |
-| Repair Guide | Numbered procedure assembled from manual excerpts, with the manual's pictures shown beside the steps so you can look at the diagram while you read: figures from the factory PDFs are stored on the deck, and CHARM pictures are streamed from the PC's picture server when it's reachable. Specs are always looked up, never generated |
-| Parts | OEM part numbers from the make DB, which other models share the part, QR codes for parts-store and junkyard searches, and a junkyard quote (yard price list plus book labor hours) |
-| Tests | Two-way tests, locked down (see Safety) |
+| 1. Intake & Scan (`1. INTAKE & SCAN`) | Car, codes, symptoms and notes (typed or dictated), READ CAR, TEST DRIVE, LOAD DRIVE FILE |
+| 2. Maintenance (`2. MAINTENANCE`) | A checklist of the routine maintenance the factory schedule calls for over the past 25,000 miles at this car's mileage, read straight from the manual's service-interval pages (no model involved). Tick off what's been done and what you're doing today; the ticks are remembered on the car's next visit |
+| 3. Brainstorm / Chat (`3. BRAINSTORM / CHAT`) | Opens with wide-then-narrow cross-make physics (`_wide_start`) and a 1-page Field Brief (`brief_prompt`), plus conversational back-and-forth grounded in the factory manual. Propose a cause and it weighs it on the evidence instead of just agreeing. Slash commands: `/torque`, `/fluids`, `/fsm`, `/part`, `/common`, `/wide`, `/chart`, `/debate`, `/wildcard`, `/save` and more |
+| 4. Suspects (`4. SUSPECTS`) | Ranks likely root causes from all evidence with `[R1]`..`[Rn]` short citations and owner verification checks (`FIND SUSPECTS (all evidence, ranked)`), re-ranks dynamically around what you measured (`RE-RANK WITH WHAT I MEASURED`, KV-prefix cached via `p2.startswith(p1)`), searches alternatives (`NONE OF THESE: FIND OTHERS`), and hands confirmed suspects to Screen 5 (`SUBMIT CONFIRMED → REPAIR PLAN`) |
+| 5. Repair Plan (`5. REPAIR PLAN`) | **Dual Screen 5** hosting both **`RepairPlanScreen`** (`BUILD REPAIR PLAN FROM CONFIRMED SUSPECTS`, per-issue FSM procedure candidates `procedure_candidates`, tools, normalized CHARM `labor_ops()`, and the **`Office / Customer` tab** with `WRITE THE CUSTOMER EXPLANATION (model)`, `SAVE REPAIR PACK (HTML)`, and Office job-packet export) **and** legacy **`VerdictScreen`** (`MODEL VERDICT (the old way)` with **THINK HARDER** review plus `REPAIR GUIDE →` and `PARTS →` shortcuts) |
+| 6. Repair Guide (`6. REPAIR GUIDE (SOP)`) | Numbered procedure assembled from manual excerpts, with the manual's pictures shown beside the steps so you can look at the diagram while you read: figures from the factory PDFs are stored on the deck, and CHARM pictures are streamed from the PC's picture server when it's reachable. Specs are always looked up, never generated |
+| 7. Parts (`7. PARTS`) | OEM part numbers from the make DB, which other models share the part, QR codes for parts-store and junkyard searches, and a junkyard quote (yard price list plus book labor hours) |
+| 8. Tests (`8. TESTS`) | Two-way tests, locked down (see Safety) |
 
 **Every car gets its own history.** Each car gets its own working SQLite file in `records/`, named by its VIN (or
 by the customer name plus year/make/model when no VIN can be read). It keeps every READ CAR and test-drive reading
@@ -293,14 +308,15 @@ LEMON Manuals for newer cars. See [the build guide](docs/BUILD_GUIDE.md#where-th
 Rules the code follows: no hard-coded symptom-to-cause maps, no canned answers. When there's no source, it shows
 nothing rather than guessing. Broken chart steps are shown as the page text with a jump to the page, never filled in.
 
+**Wide-then-narrow & evidence-on-merits weighting:** When generic OBD-II codes or multi-make symptoms appear, `app/cross_make.py` gathers confirmed owner mechanisms and verification checks across all make DBs first ("wide") before narrowing to the target vehicle's factory manual procedures, torque specs, and make-specific threads ("narrow"). Suspect ranking (`app/workflow.py`) weighs live measurements and verified checks on their merits rather than letting frequency alone override conflicting readings.
+
 ### 5. Models
 | Where | Fast | Deep | Think harder | Search |
 |---|---|---|---|---|
-| Deck (RKLLM on NPU) | Qwen3-1.7B | Qwen3-4B-Instruct-2507 | Qwen3-4B-Thinking-2507 | Qwen3-Embedding-0.6B |
-| Home PC (Ollama, `--home`) | Qwen3.6 35B-A3B | Qwen3-Next 80B-A3B Instruct | Qwen3-Next 80B-A3B Thinking | same |
+| Deck (RKLLM on NPU) | `Qwen3-1.7B` *(or `Qwen3-4B-Diag-Pro`)* | `Qwen3-4B-Instruct-2507` *(or `Qwen3-4B-Diag-Pro` / `Qwen3.5-9B-Diag-Pro`)* | `Qwen3-4B-Thinking-2507` | `Qwen3-Embedding-0.6B` |
+| Home PC (`--home`, Ollama or `llama.cpp`) | `Qwen3.6 35B-A3B` | `Qwen4-35B-A3B` (`llama-server`, `suspects_think_budget=1536`) or `Qwen3-Next 80B-A3B` | `Qwen4-35B-A3B` / `Qwen3-Next 80B-A3B Thinking` | same |
 
-Home mode falls back to the deck's own models whenever the PC can't be reached. (Speeds quoted anywhere in these docs were measured on an RTX 3070 PC and a 16 GB Orange Pi 5; yours will vary with your hardware.) There's no agent framework:
-each model has a fixed job, and Python does the bookkeeping.
+Home mode supports both **Ollama** and OpenAI-compatible **`llama.cpp` (`llama-server`)** (`home_api="llamacpp"` in `app/config.json`) with explicit `reasoning_budget_tokens` caps, and falls back to the deck's own models whenever the PC can't be reached. (Speeds quoted anywhere in these docs were measured on an RTX 3070 PC and a 16 GB Orange Pi 5; yours will vary with your hardware.) There's no agent framework: each model has a fixed job, and Python does the bookkeeping.
 
 ### 6. Voice (offline)
 "Hey deck" wake word (Vosk, closed phrase list, so shop noise is ignored), dictation into any text box
@@ -358,12 +374,12 @@ covers this). For this job, that's a fair price for a real NPU and 16 GB.
 - **One database per make.** The deck only has to hold the makes it will actually see, and each make can be
   rebuilt on its own without touching the others. Adding a make is one command (`tools/make_full.sh <make>`), not a
   project. The builds are resumable, and a lock makes sure only one GPU job runs at a time.
-- **Models and databases are modular.** No model is trained or fine-tuned for this project: all the car knowledge
-  lives in the databases, and the models only read it. So you can swap any model for a bigger, smaller or newer one
-  to suit your hardware, and drop in better ones as they come out. On the PC that means changing a model name in
-  `app/config.json` (`home_fast`, `home_deep`, `home_think`, any Ollama model). On the deck it means converting the
-  new model to RKLLM format (`tools/export_qwen3_rkllm.py`, a one-time conversion, not training) and pointing
-  `fast_model` / `deep_model` / `think_model` at it. Databases work the same way: copy in only the makes you need,
+- **Models and databases are modular.** The stock deck works out of the box with **no custom training required**: all the car knowledge
+  lives in the databases, and any off-the-shelf model only reads the retrieved evidence. So you can swap any model for a bigger, smaller or newer one
+  to suit your hardware, and drop in better ones as they come out. On the PC that means changing a model name or backend in
+  `app/config.json` (`home_fast`, `home_deep`, `home_think`, `home_api`, any Ollama or `llama.cpp` model). On the deck it means converting the
+  model to RKLLM format (`tools/export_qwen3_rkllm.py` or `colab/cyberdeck_colab_export_rkllm.ipynb`) and pointing
+  `fast_model` / `deep_model` / `think_model` at it. If you *do* want small `4B` / `9B` edge models to stay razor-sharp on `[R1]`..`[Rn]` formatting, `4K Deck` budgets, `/debate`, `/wildcard`, and simulated shop conversations, the repository also ships an optional 4-stage fine-tuning & calibration pipeline ([finetune/README.md](finetune/README.md), [colab/README.md](colab/README.md), [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md)). Databases work the same way: copy in only the makes you need,
   or rebuild one when new data arrives, and the app picks it up. The one exception is the embedding model, which
   is tied to the stored search vectors: change it and you re-run the builder's `embed` step.
 - **No per-ECU tables for Subaru live data.** The ECU's own SSM2 init reply carries capability bits that say which
@@ -417,18 +433,23 @@ covers this). For this job, that's a fair price for a real NPU and 16 GB.
 
 | Path | What |
 |---|---|
-| `app/` | **Cyberdeck Home, the main app** (`cyberdeck_gui.py`), LLM backends (RKLLM ctypes, Ollama, OpenAI-compatible, Claude), retrieval, live data, voice, theme |
+| `app/` | **Cyberdeck Home, the main app** (`cyberdeck_gui.py`), `workflow.py` (Suspects/Brief/Customer prompts, `[R1]`..`[Rn]` refs, Office packet & HTML pack), `cross_make.py` (wide-then-narrow retrieval), LLM backends (RKLLM ctypes, Ollama, OpenAI-compatible `llama.cpp`, Claude), retrieval, live data, voice, theme |
+| `app/ui/screens/` | 8-screen GUI workspace (`intake.py`, `maintenance.py`, `chat.py`, `suspects.py`, `repairplan.py`, `verdict.py`, `parts.py`, `two_way.py`, plus `records.py` & `voice.py` mixins) |
 | `app/ssm/` | Subaru SSM2: telemetry logger, capability decoding, tests, cable detection, SSM-through-EX probe |
 | `teamdeck/`, `team/` | Optional Team mode: the Home app with a team (Claude, Gemini, GPT-OSS, local Qwen) as its model; PC service, read-only MCP server, runner ([docs](docs/TEAM_MODE.md)) |
 | `kb/` | Knowledge-base builders, retriever, embedder, telemetry and community builders, tests |
 | `card_baking/` | Per-DTC card baker (PC GPU): forum/Reddit fix extraction with confirmation and quote checks, then sourced cards |
+| `finetune/` | Optional multi-mode SFT/DPO dataset & 512-case RKLLM calibration builders across 9 packs + verifiers ([finetune/README.md](finetune/README.md), [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md)) |
+| `colab/` | Google Colab GPU extraction, Top-100 card baking, 4-stage `CPT -> SFT -> Live OPD+DPO -> Soup` training, and RKLLM v1.3.1 export notebooks + **Antigravity / Gemini tiers guide** ([colab/README.md](colab/README.md)) |
 | `makes/` | The generic per-make pipeline (`make_pipeline.py`), 38 make profiles, and GM VPW / mode 22 live reader |
 | `parts_sourcing/` | Part-number interchange, QR links, junkyard sync and quotes |
-| `tools/` | Full per-make builds, deck sync, CHARM picture server, RKLLM model export, status |
+| `tools/` | Full per-make builds, deck sync, CHARM picture server, RKLLM model export, status, CI guards |
 | `kb/sources/` | Source loaders: NHTSA flat files + RomRaider (`diag_db.py`), Reddit (`reddit_scrape.py`, `pushshift_load.py`), CHARM LMDB reader (`charm_ingest.py`) |
+| `docs/adr/` | Architecture Decision Records (`0001`–`0017`, [index](docs/adr/README.md)), including [ADR-0016](docs/adr/0016-workflow-wide-then-narrow.md) & [ADR-0017](docs/adr/0017-qwen4-reasoning-and-distillation.md) |
+| `docs/BENCHMARK_QWEN4.md` | Live Qwen4-35B-A3B hardware, needle, Diagnosis A/B, and Suspects/workflow tuning benchmarks |
 | `docs/SINGLE_CAR_LAPTOP.md` | One car on any laptop: build one car's DB (`tools/build_car_db.sh`), pick a model backend, plug in a cable |
 | `docs/BUILD_GUIDE.md` | Step-by-step build: hardware, OS, models, databases, first scan |
-| `docs/DESIGN_HISTORY.md` | How the design evolved: origin, timeline, every idea's versions, dead ends, key decisions |
+| `docs/DESIGN_HISTORY.md` | How the design evolved: origin, timeline, every idea's versions, dead ends, key decisions (`D1`–`D28`) |
 
 ## Quick start (if you already have the hardware and databases)
 
