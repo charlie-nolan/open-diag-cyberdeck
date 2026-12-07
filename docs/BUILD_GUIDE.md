@@ -102,7 +102,7 @@ community extraction. Card baking and embedding need an NVIDIA GPU (8 GB VRAM wo
 | OBDLink EX (USB) | Any OBD-II car (1996+): codes, all live PIDs, VIN, mode 06, plus Subaru SSM2 and GM mode 22 through it. Start with this one. |
 | KKL USB cable (FTDI-based "VAG-COM" style) | Subaru SSM2 on the K-line, which is the most reliable way to read 1999-2005-ish Subarus. Cheap. |
 
-Home mode needs [Ollama](https://ollama.com) on the PC; the 80B MoE models run at about 30 tok/s on the original's 62 GB RAM + 8 GB VRAM.
+Home mode needs [Ollama](https://ollama.com) or [llama.cpp](https://github.com/ggml-org/llama.cpp) on the PC; the 80B MoE models run at about 30 tok/s on the original's 62 GB RAM + 8 GB VRAM, and Qwen4-35B-A3B at about 40 tok/s on llama.cpp ([BENCHMARK_QWEN4.md](BENCHMARK_QWEN4.md)).
 
 ## 2. Power and enclosure
 
@@ -270,6 +270,10 @@ bash tools/bake_cards.sh toyota Camry 1997-2001       # bake one
 ```
 See `card_baking/README.md`. The first run downloads the card model (about 22 GB).
 
+No big GPU? The notebooks in `colab/` run the same community extraction (`cyberdeck_colab_extract.ipynb`) and card
+baking (`cyberdeck_colab_bake_cards.ipynb`, with `export_card_packets.py` and `import_baked_cards.py`) in Google
+Colab, which is how most makes' cards were made.
+
 Check progress at any time with `bash tools/status.sh` (or `status.sh charm|nhtsa|dbs|disk|gpu|...`). Run only one GPU
 job at a time; `tools/gpu_guard.sh` enforces it.
 
@@ -311,7 +315,7 @@ Pick the mic in the app's mic dropdown. If any piece is missing, the app runs wi
 3. In **Intake & Scan**, pick the cable (OBDLink EX or KKL) and press **READ CAR**. It finds the port by itself
    (`/dev/serial/by-id`). The log at the bottom of Intake says which protocol answered.
 4. If no VIN comes back, type it in. On a Subaru, the deck binds it to the ECU ID for next time.
-5. Pick the make DB if it didn't load by itself, then go to **Chat** or **Final Diagnosis**.
+5. Pick the make DB if it didn't load by itself, then go to **Brainstorm / Chat** or **Suspects**.
 
 Cable tips:
 - Older GM trucks use J1850 VPW. If the EX's automatic search fails, the app tries each protocol directly and
@@ -334,6 +338,12 @@ Make Ollama listen on your tailnet address (set `OLLAMA_HOST` in its service), t
 `"home_url": "http://<pc-tailscale-ip>:11434"` in `app/config.json` and start the app with `--home`. It falls back to the
 deck's models whenever the PC is unreachable. Avoid Home mode while a GPU build is running on the PC.
 
+**llama.cpp instead of Ollama (Qwen4).** The original now runs Qwen4-35B-A3B on the PC with llama.cpp's
+`llama-server`. Build llama.cpp from source (packaged builds may not know the Qwen4 tokenizer), start the server
+with the flags in [BENCHMARK_QWEN4.md](BENCHMARK_QWEN4.md#setup), and set `"home_api": "llamacpp"` and
+`"home_llamacpp_url"` in `app/config.json` (or use the top-bar MODELS switch: DECK, PC OLLAMA, PC LLAMA.CPP). On
+llama.cpp the deep role thinks first, at low effort by default (`home_llamacpp_effort`).
+
 Testing on a desktop without an NPU: `ollama pull qwen3:1.7b qwen3:4b-instruct-2507-q4_K_M`. The app uses Ollama
 automatically when there's no RKLLM. To use an LLM desktop app or API instead, set `"backend"` to `"openai"` or `"claude"`
 (see [the laptop guide, section 9](https://github.com/charlie-nolan/open-diag-laptop/blob/main/docs/LAPTOP_GUIDE.md#9-choose-where-the-ai-answers-come-from)).
@@ -355,6 +365,8 @@ Nothing personal is hard-coded. Set these in your shell (or in `app/config.json`
 | Variable | Used by | Meaning |
 |---|---|---|
 | `CYBERDECK_HOME_URL` | app | Your PC's Ollama, e.g. `http://<pc-tailscale-ip>:11434` (default `127.0.0.1`) |
+| `CYBERDECK_HOME_API` | app | `ollama` (default) or `llamacpp` |
+| `CYBERDECK_HOME_LLAMACPP_URL` | app | llama.cpp's OpenAI-compatible URL (default `http://127.0.0.1:8080/v1`) |
 | `CYBERDECK_PIC_URL` | app | The CHARM picture server on the PC (default `http://127.0.0.1:8765`) |
 | `CYBERDECK_PIC_HOST` | `tools/charm_pic_server.py` | Address the picture server listens on (default `127.0.0.1`) |
 | `CYBERDECK_PC` | `tools/deck_pull.sh` | `user@host` of the PC to pull databases from |
@@ -366,8 +378,8 @@ Nothing personal is hard-coded. Set these in your shell (or in `app/config.json`
 | `ANTHROPIC_API_KEY` | app | Key for `"backend": "claude"` |
 | `CHARM_IMAGES` | `tools/build_car_db.sh`, `kb/car_db.py images` | Folder of the CHARM images LMDB, to store CHARM pictures in a one-car DB |
 
-Every other app setting (model paths, context length, voice, cable, DB paths) is in `DEFAULT_CONFIG` at the top of
-`app/cyberdeck_gui.py`. Override any of them in `app/config.json`.
+Every other app setting (model paths, context length, voice, cable, DB paths) is in `DEFAULT_CONFIG` in
+`app/ui/config.py`. Override any of them in `app/config.json`.
 
 ## 14. Troubleshooting
 

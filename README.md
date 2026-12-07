@@ -1,11 +1,13 @@
 # Open Diagnostic Cyberdeck
 
 A self-contained car diagnostic deck built on an Orange Pi 5. Plug it into a car and it works out what the car
-is, reads codes and live data, walks you through the factory diagnostic chart one step at a time, suggests
-likely causes, quotes parts and labor, and **cites its source for every step, spec and price**. Everything runs
-offline on the deck: local Qwen3 models on the RK3588 NPU, and service-manual knowledge bases stored as
-SQLite. When a bigger PC is reachable (over Tailscale, say from a phone hotspot), the deck can hand the
-thinking to much larger models running there.
+is, reads codes and live data, and ranks the likely causes from everything it knows: the factory manual,
+owner-confirmed fixes for this car, and the same fault on other makes. Each suspect comes with its sources and the
+tests that would confirm or rule it out. You run the tests and tick what you found, and the deck builds the repair
+plan from the manual: tools, parts, specs, labor time and the procedure, and **every step, spec and price cites
+its source**. Everything runs offline on the deck: local Qwen3 models on the RK3588 NPU, and service-manual
+knowledge bases stored as SQLite. When a bigger PC is reachable (over Tailscale, say from a phone hotspot), the
+deck can hand the thinking to much larger models running there.
 
 It started on a 2002 Subaru Forester and a 2003 Chevy Tahoe, but nothing is hard-coded for either. There is one
 knowledge database per make (`kb/subaru.db`, `kb/chevrolet.db`, ...), and builders exist for 50+ makes.
@@ -31,16 +33,42 @@ pages and their pictures in one small file), plug in a USB OBD cable, and try it
 version of this repo, in **[open-diag-laptop](https://github.com/charlie-nolan/open-diag-laptop)**. Fair warning: it has only been tested on two older cars,
 and lots of cars, newer ones especially, may not work.
 
+## The idea: a master mechanic, not just a manual
+
+A service manual tells you how the factory tests for a code. It doesn't tell you that on this engine it's nearly
+always the same part, or that the misfire you're chasing shows up exactly like one that owners of other cars
+traced to a cracked vacuum line. Think of a mechanic who has been doing this for 40 years: they're far better at
+diagnosis than someone who has only ever done oil changes on one car, even if that person has the service manual
+in hand. Many faults look the same from car to car, and the more cars you've seen a fault on, the better you reason
+about the next one.
+
+That's why the databases are so wide. Next to each make's manuals they hold owner-confirmed fixes from Reddit and
+the forums, NHTSA complaints, TSBs and recalls, and baked trouble-code cards, so diagnosis doesn't have to go off
+the manual alone. How the work is split:
+
+- **The model ranks the suspects** from all of that evidence, in the order it thinks most likely, and cites what each
+  one rests on: a manual page, an owner thread, a card, or the same fault on other makes (`/wide`,
+  `app/cross_make.py`). For each suspect it gives the tests that would confirm or rule it out. Python never
+  reorders the list.
+- **The manual is the final word on exact things**: specs, torque values, part numbers, procedures and the factory
+  test steps. Those are looked up, never written by a model.
+- **Python checks every source the model cites**, line by line, and colours it by kind: manual, owner, card,
+  other makes, or made up (an id, page or count the deck never gave it). See `app/workflow.py` and
+  `app/faithfulness.py`.
+- **You decide.** The deck ranks and explains. The mechanic runs the tests, ticks each suspect confirmed or ruled
+  out, and can have it re-rank with what was measured.
+
 ## Design principles
 
 These ideas have been the core of the project since the first version, and every part of the deck follows from them:
 
 - **Keep the model's job small.** Code does everything that has an exact answer: what each live reading means,
-  the arithmetic, which diagnostic step applies to the codes you scanned, counting confirmed fixes, and the real
-  spec from the manual. The model does the one thing it's good at, which is reading the evidence it's handed and
-  explaining it. That's why a 1.7B or 4B model on a small board is enough.
-- **Every answer has to be checkable.** The factory manual comes first and wins, every step, spec and price cites
-  its source, owner fixes count only when confirmed, and anything else is labelled as an idea or a claim.
+  the arithmetic, which diagnostic step applies to the codes you scanned, counting confirmed fixes, checking every
+  citation, and the real spec from the manual. The model does the one thing it's good at, which is weighing the
+  evidence it's handed and explaining it. That's why a 1.7B or 4B model on a small board is enough.
+- **Every answer has to be checkable.** Every suspect, step, spec and price cites its source, and Python checks the
+  citations. The manual is the final word on specs and procedures. Owner fixes count only when confirmed, fixes from
+  other makes are marked as background, and anything else is labelled as an idea or a claim.
 - **Empty beats wrong.** A missing spec costs you a lookup. A wrong torque spec costs you a stripped bolt. When no
   source has the answer, the deck says so.
 - **Do the heavy work ahead of time.** The big PC spends GPU hours building databases, search vectors and DTC cards
@@ -81,8 +109,11 @@ How a question flows from the car and the databases to the model's answer:
 
 ![Question flow](docs/images/3_question_flow.png)
 
-More diagrams (how the databases are built, what's inside each one, and what each Brainstorm mode does and saves, how Final Diagnosis builds its plan, and how cards are baked)
-are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), with pictures in [docs/images](docs/images).
+More diagrams (how the databases are built, what's inside each one, what each Brainstorm mode does and saves, how
+the Suspects and Repair Plan screens turn a case into a job, the older one-shot Final Diagnosis, and how cards are
+baked) are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The pictures in [docs/images](docs/images) were drawn
+from an earlier version of those diagrams (before Qwen4 and the Suspects screen); the Mermaid text in
+ARCHITECTURE.md is the current one.
 
 It has to be built this way for two reasons:
 
@@ -112,8 +143,10 @@ that problem:
 - **The models answer from the databases, not from memory.** Every question first goes through retrieval over the
   make's knowledge base (manual pages, diagnostic trees, spec tables, cards), and the prompts require the answer to
   come from what was retrieved.
-- **The manual comes first and wins.** The factory diagnostic tree is checked first, then the baked card, then other
-  manual pages. Community fixes are used only when owners confirmed them, and forum ideas are labelled "ideas only".
+- **The manual is the final word on exact things.** Specs, torque values, part numbers and procedures come from the
+  manual tables, never from a model. The model may rank a cause higher than the manual's chart order would when
+  owner fixes or other makes back it up, but it has to cite them. Community fixes count only when owners confirmed
+  them, and forum ideas are labelled "ideas only".
 - **Every step, spec and price cites its source**, so you can open the page and check it yourself.
 - **Python does the exact work.** Diagnostic-tree questions about the codes you scanned, and the meaning of each
   live reading, are worked out in code before the model sees them, so the model doesn't do the arithmetic. Every
@@ -169,19 +202,19 @@ and doesn't quietly turn into a repair step.
   cable. The deck never extracts or copies their internals.
 
 ### 3. Diagnose
-Two apps share the same databases and can be used independently:
-
-**Home app** (`app/cyberdeck_gui.py`, PyQt6, keyboard-first, landscape or portrait)
+**Home app** (`app/cyberdeck_gui.py`, PyQt6, keyboard-first, landscape or portrait). The eight screens follow the
+order of a job, from intake to repair:
 
 | Screen | What it does |
 |---|---|
-| Intake & Scan | Car, codes, symptoms and notes (typed or dictated), READ CAR, TEST DRIVE, LOAD DRIVE FILE |
-| Maintenance | A checklist of the routine maintenance the factory schedule calls for over the past 25,000 miles at this car's mileage, read straight from the manual's service-interval pages (no model involved). Tick off what's been done and what you're doing today; the ticks are remembered on the car's next visit |
-| Chat | A brief, conversational back-and-forth that already knows the case and is grounded in the factory manual. If you propose a cause, it weighs it on the evidence (what fits, what doesn't, the quickest test) instead of just agreeing. Slash commands: `/torque`, `/fluids`, `/fsm`, `/part`, `/common`, `/chart`, `/debate`, `/wildcard`, `/save` and more |
-| Final Diagnosis | Most likely cause, what rules out the rest, and the next test. Multi-tab, with owner-reported ideas listed last and labelled "ideas only". **THINK HARDER** reruns it on a reasoning model that also reviews the first plan |
-| Repair Guide | Numbered procedure assembled from manual excerpts, with the manual's pictures shown beside the steps so you can look at the diagram while you read: figures from the factory PDFs are stored on the deck, and CHARM pictures are streamed from the PC's picture server when it's reachable. Specs are always looked up, never generated |
-| Parts | OEM part numbers from the make DB, which other models share the part, QR codes for parts-store and junkyard searches, and a junkyard quote (yard price list plus book labor hours) |
-| Tests | Two-way tests, locked down (see Safety) |
+| 1. Intake & Scan | Car, codes, symptoms and notes (typed or dictated), READ CAR, TEST DRIVE, LOAD DRIVE FILE |
+| 2. Maintenance | A checklist of the routine maintenance the factory schedule calls for over the past 25,000 miles at this car's mileage, read straight from the manual's service-interval pages (no model involved). Tick off what's been done and what you're doing today; the ticks are remembered on the car's next visit |
+| 3. Brainstorm / Chat | A brief, conversational back-and-forth that already knows the case. If you propose a cause, it weighs it on the evidence (what fits, what doesn't, the quickest test) instead of just agreeing. `/wide` adds owner-confirmed fixes for the same fault on every make, so chat, debate, wildcard and the suspects reason wide first, then narrow to this car. Other slash commands: `/torque`, `/fluids`, `/fsm`, `/part`, `/common`, `/chart`, `/debate`, `/wildcard`, `/save` and more |
+| 4. Suspects | FIND SUSPECTS: the model ranks causes from all the evidence, one tab per suspect, each with its reasoning, its sources (coloured and checked in Python), a coverage check of which codes and symptoms it explains, and the tests to verify it. Tick each one confirmed, ruled out or not tested, type what you measured, and RE-RANK, or ask for others if none fit. Submitting sends the confirmed ones to the repair plan |
+| 5. Repair Plan | Built almost entirely in Python from the confirmed suspects: tools, parts, specs, labor time and the manual's procedure as printed, with its pictures (pick from up to three matching procedures). Then a job packet for the Office app and an optional plain-language customer explanation. The older one-shot model verdict (Final Diagnosis, with **THINK HARDER** on a reasoning model) is still a button here |
+| 6. Repair Guide | Numbered procedure assembled from manual excerpts, with the manual's pictures shown beside the steps so you can look at the diagram while you read: figures from the factory PDFs are stored on the deck, and CHARM pictures are streamed from the PC's picture server when it's reachable. Specs are always looked up, never generated |
+| 7. Parts | OEM part numbers from the make DB, which other models share the part, QR codes for parts-store and junkyard searches, and a junkyard quote (yard price list plus book labor hours) |
+| 8. Tests | Two-way tests, locked down (see Safety) |
 
 **Every car gets its own history.** Each car gets its own working SQLite file in `records/`, named by its VIN (or
 by the customer name plus year/make/model when no VIN can be read). It keeps every READ CAR and test-drive reading
@@ -212,7 +245,10 @@ Row52 junkyard inventory near your ZIP. Scan one with your phone and you're on t
 check price and stock. There's also a junkyard quote (yard price list plus book labor hours) and a printable parts sheet
 with all the codes. `/part <name or number>` does the same from Chat.
 
-### 4. Where answers come from, in priority order
+### 4. What the model has to work with
+The model sees all of these together and weighs them. The list runs from the most exact source to the loosest, and
+it's the order of authority for specs and procedures, not an order the ranking has to follow.
+
 1. **The factory diagnostic tree** for the code (DTC procedure), with steps that ask "which codes are set?"
    answered from the scan. The trees are parsed, not pasted: a manual procedure is a big step table (median about
    3,400 characters, up to 18,000), and cutting one to fit a prompt can drop the very steps that matter.
@@ -265,8 +301,8 @@ with all the codes. `/part <name or number>` does the same from Chat.
 
 3. Other manual pages: specs, connector views, component tests, cross-references.
 4. **Community reports**: what owners tested, ruled out and fixed, extracted from forum and Reddit threads and
-   linked back to manual sections (`kb/build_community.py`). They're shown as supporting evidence, never as the
-   answer, and every outcome is labelled **"claimed"**: an owner said it fixed the car, nobody verified it.
+   linked back to manual sections (`kb/build_community.py`). The model can rank a cause on them, with the thread
+   cited, and every outcome is labelled **"claimed"**: an owner said it fixed the car, nobody verified it.
    Why it exists, how it differs from the baked cards' filter, and how it was vetted and embedded:
    [docs/COMMUNITY_DATA.md](docs/COMMUNITY_DATA.md).
 
@@ -286,6 +322,10 @@ with all the codes. `/part <name or number>` does the same from Chat.
      11 am-4 pm). In between, the extraction stops cleanly, the GPU is handed back, and the picture server and the
      Home models are free for real diagnosis. It resumes where it left off, without losing or repeating threads.
 5. NHTSA complaints, TSBs, recalls and investigations; StackExchange Q&A; a general automotive knowledge base.
+6. **The same fault on other makes** (`/wide`, `app/cross_make.py`): owner-confirmed fixes for the same code meaning
+   on every make, grouped by mechanism and marked as background knowledge. Generic codes are matched by meaning, so
+   P0303 also finds P0301 and P0300 threads; maker-specific codes stay with their make. This is the "40 years of
+   cars" part: a fault that's rare on your model may be well known on another one built the same way.
 
 Manual sources: Subaru factory service manuals (PDF), Operation CHARM (most makes, up to the early 2010s) and, optionally,
 LEMON Manuals for newer cars. See [the build guide](docs/BUILD_GUIDE.md#where-the-manuals-come-from).
@@ -298,6 +338,18 @@ nothing rather than guessing. Broken chart steps are shown as the page text with
 |---|---|---|---|---|
 | Deck (RKLLM on NPU) | Qwen3-1.7B | Qwen3-4B-Instruct-2507 | Qwen3-4B-Thinking-2507 | Qwen3-Embedding-0.6B |
 | Home PC (Ollama, `--home`) | Qwen3.6 35B-A3B | Qwen3-Next 80B-A3B Instruct | Qwen3-Next 80B-A3B Thinking | same |
+| Home PC (llama.cpp) | Qwen4-35B-A3B | Qwen4-35B-A3B, thinking first (low effort) | same | same |
+
+The top-bar MODELS switch picks DECK, PC OLLAMA or PC LLAMA.CPP. Ollama is still the config default, but on my PC
+Home mode now runs Qwen4-35B-A3B through llama.cpp: on 51 owner-confirmed repairs from 15 makes it put the real
+fix in its top three 69% of the time, against 51% for the Qwen3.6 setup, with the same single grader caveats
+([docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md)).
+
+The deck's own models are stock Qwen3. They run on the NPU off the tool battery, but their answers are rigid: they
+stick so closely to the prompt's rules that they don't reason past the page in front of them. A fine-tuning
+pipeline (`finetune/`, `colab/`) is training a deck model that reasons more freely while keeping the citation
+rules. It's experimental and not the default; [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md) explains
+it, and [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md) has the first results and why they deserve caution.
 
 Home mode falls back to the deck's own models whenever the PC can't be reached. (Speeds quoted anywhere in these docs were measured on an RTX 3070 PC and a 16 GB Orange Pi 5; yours will vary with your hardware.) There's no agent framework:
 each model has a fixed job, and Python does the bookkeeping.
@@ -358,8 +410,9 @@ covers this). For this job, that's a fair price for a real NPU and 16 GB.
 - **One database per make.** The deck only has to hold the makes it will actually see, and each make can be
   rebuilt on its own without touching the others. Adding a make is one command (`tools/make_full.sh <make>`), not a
   project. The builds are resumable, and a lock makes sure only one GPU job runs at a time.
-- **Models and databases are modular.** No model is trained or fine-tuned for this project: all the car knowledge
-  lives in the databases, and the models only read it. So you can swap any model for a bigger, smaller or newer one
+- **Models and databases are modular.** The car knowledge lives in the databases, not in model weights, and the app
+  runs stock models by default. (The optional fine-tuning in `finetune/` changes how the deck model reasons and
+  answers; the facts still come from the databases.) So you can swap any model for a bigger, smaller or newer one
   to suit your hardware, and drop in better ones as they come out. On the PC that means changing a model name in
   `app/config.json` (`home_fast`, `home_deep`, `home_think`, any Ollama model). On the deck it means converting the
   new model to RKLLM format (`tools/export_qwen3_rkllm.py`, a one-time conversion, not training) and pointing
@@ -381,10 +434,13 @@ covers this). For this job, that's a fair price for a real NPU and 16 GB.
     [docs/COMMUNITY_DATA.md](docs/COMMUNITY_DATA.md).
   - **Government data:** NHTSA TSBs, complaints, recalls and defect investigations for every make (a 2 GB source
     database), plus the NHTSA VIN decoder.
-  - **Cards:** 176 baked for the 1998-2002 Forester and 1,686 for the 2003 Tahoe.
+  - **Community extraction:** owner-confirmed fixes, tests and ruled-out parts have been extracted for 27 makes so far.
+  - **Cards:** 11,261 baked across 20 makes (Dec 2026). The first were 176 for the 1998-2002 Forester and 1,686 for
+    the 2003 Tahoe.
 
   All of that is boiled down into one plain SQLite file per make that a 16 GB Orange Pi can search offline in a
-  moment. The Subaru database, for example, is about 750 MB and holds roughly 160,000 manual sections, 6,500 torque
+  moment. All the make databases together come to about 70 GB. The Subaru database, for example, is about 1.2 GB
+with its community layer and holds roughly 160,000 manual sections, 6,500 torque
   specs, 46,000 labor and part-number rows, about 18,000 TSBs and 13,500 complaints, with keyword indexes and 8-bit
   search vectors built in. Pictures stay on the PC and are streamed when it's reachable, or shipped as small WebP
   files for the manuals that matter.
@@ -417,15 +473,16 @@ covers this). For this job, that's a fair price for a real NPU and 16 GB.
 
 | Path | What |
 |---|---|
-| `app/` | **Cyberdeck Home, the main app** (`cyberdeck_gui.py`), LLM backends (RKLLM ctypes, Ollama, OpenAI-compatible, Claude), retrieval, live data, voice, theme |
+| `app/` | **Cyberdeck Home, the main app** (`cyberdeck_gui.py`), LLM backends (RKLLM ctypes, Ollama, llama.cpp / OpenAI-compatible, Claude), retrieval, live data, suspects and repair-plan logic (`workflow.py`), cross-make evidence (`cross_make.py`), source checks, voice, theme |
 | `app/ssm/` | Subaru SSM2: telemetry logger, capability decoding, tests, cable detection, SSM-through-EX probe |
 | `teamdeck/`, `team/` | Optional Team mode: the Home app with a team (Claude, Gemini, GPT-OSS, local Qwen) as its model; PC service, read-only MCP server, runner ([docs](docs/TEAM_MODE.md)) |
 | `kb/` | Knowledge-base builders, retriever, embedder, telemetry and community builders, tests |
 | `card_baking/` | Per-DTC card baker (PC GPU): forum/Reddit fix extraction with confirmation and quote checks, then sourced cards |
-| `makes/` | The generic per-make pipeline (`make_pipeline.py`), 38 make profiles, and GM VPW / mode 22 live reader |
+| `makes/` | The generic per-make pipeline (`make_pipeline.py`), 36 make profiles plus shared Reddit and search profiles, and GM VPW / mode 22 live reader |
 | `parts_sourcing/` | Part-number interchange, QR links, junkyard sync and quotes |
 | `tools/` | Full per-make builds, deck sync, CHARM picture server, RKLLM model export, status |
 | `kb/sources/` | Source loaders: NHTSA flat files + RomRaider (`diag_db.py`), Reddit (`reddit_scrape.py`, `pushshift_load.py`), CHARM LMDB reader (`charm_ingest.py`) |
+| `finetune/`, `colab/` | Optional deck-model fine-tuning (dataset builders, SFT + DPO, RKLLM export) and Colab notebooks for card baking, extraction and training ([docs](docs/FINETUNING_PIPELINE.md)) |
 | `docs/SINGLE_CAR_LAPTOP.md` | One car on any laptop: build one car's DB (`tools/build_car_db.sh`), pick a model backend, plug in a cable |
 | `docs/BUILD_GUIDE.md` | Step-by-step build: hardware, OS, models, databases, first scan |
 | `docs/DESIGN_HISTORY.md` | How the design evolved: origin, timeline, every idea's versions, dead ends, key decisions |
@@ -445,9 +502,14 @@ For everything else, see the [build guide](docs/BUILD_GUIDE.md).
 ## Status
 
 Working: car ID, OBD-II reads through the EX on real cars (a 2003 Tahoe on J1850 VPW), SSM2 live data over KKL on a
-2002 Forester, the two-way (actuator) tests on that Forester in test mode, the Home app on the PC and the deck, Home mode,
-and builders for 50+ makes.
-Not yet proven on a car: SSM2 through the EX, and the 4B models on the NPU under load.
+2002 Forester, the two-way (actuator) tests on that Forester in test mode, the Home app on the PC and the deck, Home
+mode (Ollama or llama.cpp), the deck's 4B models on the NPU running off the tool battery (they work, but their
+answers are rigid, which is what the fine-tuning is for), and builders for 50+ makes.
+
+Not yet proven: SSM2 through the EX, a long field session on the tool battery, and the new Suspects and Repair Plan
+screens on real cars. Real-world use so far is two cars, my 2002 Forester and a friend's 2003 Tahoe. The benchmarks
+use owner-confirmed fixes from forum threads across many makes, which is broader but noisier, and I'm the only
+grader so far.
 
 Photos (placeholders until proper screenshots and screen recordings):
 
@@ -464,8 +526,9 @@ half the unsupported numbers of the local models alone. Details: [docs/TEAM_MODE
 |---|---|
 | ![Team run on the 2002 Forester](docs/photos/team-run-forester.png) | ![Team run on the 2003 Tahoe](docs/photos/team-run-tahoe.png) |
 
-Planned: a vision pass that reads chart pictures into walkable steps, real-time parts prices, customer work orders,
-and more makes' extended live data.
+Next: log 10 or more real cars, including ones that aren't mine or a friend's; get a second, blind grader for the
+benchmarks; and finish proving the deck itself in the field. Later: a vision pass that reads chart pictures into
+walkable steps, real-time parts prices, and more makes' extended live data.
 
 **A real diagnosis.** A friend's 2003 Chevy Tahoe had a dead horn and dead steering-wheel buttons. The plan was to
 get the multimeter out and start checking fuses. Instead, describing the symptoms in Brainstorm was enough: the

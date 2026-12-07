@@ -1,6 +1,10 @@
-# subaru.db
+# Make databases (`kb/<make>.db`)
 
-One read-only knowledge database for the cyberdeck. Right now it covers the 2002 Forester (SF, EJ251). More cars can be added later without changing the schema.
+Each make has one read-only knowledge database, built the same way (`tools/make_full.sh <make>` for one make end
+to end, [docs/BUILD_GUIDE.md](../docs/BUILD_GUIDE.md#7-knowledge-databases) for every step). This page started as the
+notes for the first one, `subaru.db`, when it covered only the 2002 Forester (SF, EJ251). The table and size below
+are from that first build (Oct 2026). Today's Subaru database also holds CHARM for 1990-2012, ten factory manuals,
+the community layer and vectors, and is about 1.2 GB (see the main README's "By the numbers").
 
 | What | Rows | Source |
 |---|---|---|
@@ -11,7 +15,7 @@ One read-only knowledge database for the cyberdeck. Right now it covers the 2002
 | TSBs, NHTSA complaints, recalls | 17,778 + 13,535 + 759 | From `subaru_diag.db` (all Subarus 1990-2012). `knowledge()` returns only your model and year unless you pass `all_models=True`. |
 | SSM parameters | 53,900 | RomRaider v370 logger definitions, via `subaru_diag.db` |
 
-Size: 43.9 MB, of which the FSM part is 7.1 MB (compared with 16.7 MB for `test_subaru_knowledge.db`). Lookups take 0.5 to 7 ms.
+First build's size: 43.9 MB, of which the FSM part is 7.1 MB (compared with 16.7 MB for `test_subaru_knowledge.db`). Lookups take 0.5 to 7 ms.
 
 ## Rebuild
 
@@ -44,7 +48,7 @@ CHARM vehicles are stored with CHARM's engine names (`F4-2.5L SOHC`) and no chas
 
 `embed` writes int8 vectors from Qwen3-Embedding-0.6B (1024 dims) into `section_vec` and `knowledge_vec`. It needs `sentence-transformers` (>= 2.7) and `sqlite-vec`, so run it on the desktop with the 3070. On the Pi, questions must be embedded with the same model using `prompt_name="query"`.
 
-The Pi doesn't need it. FTS5 finds the right FSM procedure for part names, DTCs and job names on its own. Vectors only help with vague symptom wording, and they would require the Pi to run an embedding model as well.
+On the Pi, vector search needs the same embedding model in `models/qwen3emb/`. Without it, search falls back to FTS5, which finds the right procedure for part names, DTCs and job names on its own. Vectors mostly help with vague symptom wording.
 
 ## Using it from the app
 

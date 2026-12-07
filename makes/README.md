@@ -23,7 +23,7 @@ PC copy: `~/open-diag-cyberdeck/makes/`. Output:
 The full build for any make is `tools/make_full.sh <slug>`. Every step can also be run alone:
 `python3 make_pipeline.py chevrolet_tahoe_gmt800.json <step>`, and `status` prints one summary.
 
-Later, after the Subaru bake: `make_pipeline.py chevrolet_tahoe_gmt800.json embed` (GPU), then a Tahoe card bake.
+Vectors: `make_pipeline.py chevrolet_tahoe_gmt800.json embed` (GPU). Cards: `tools/bake_cards.sh` (see `card_baking/README.md`).
 
 ## Live data (`gm_live.py`)
 

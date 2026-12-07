@@ -2,7 +2,7 @@
 
 *Covers the idea's roots from June 2026, then early October 2026 (first planning chats) to 11 November 2026.*
 
-I started with an offline diagnostic deck for older Subarus, built around an Orange Pi 5, local language models and my own car's known fault as the test case. The deck itself began as a side quest: I wanted a useful reason to run a local-model experiment of mine on that board (see [Where it started](#where-it-started)). Today it is a multi-make tool: one cited SQLite database per make, a two-model app on the deck, bigger models on my PC when it's reachable, and strict rules about sources and car safety. What changed most is how I treat data: after finding that early AI-drafted tables were invented, everything now has to cite a real source, and an empty answer beats a wrong one.
+I started with an offline diagnostic deck for older Subarus, built around an Orange Pi 5, local language models and my own car's known fault as the test case. The deck itself began as a side quest: I wanted a useful reason to run a local-model experiment of mine on that board (see [Where it started](#where-it-started)). Today it is a multi-make tool: one cited SQLite database per make, a two-model app on the deck, bigger models on my PC when it's reachable, and strict rules about sources and car safety. What changed most is how I treat data: after finding that early AI-drafted tables were invented, everything now has to cite a real source, and an empty answer beats a wrong one. The newest change (Dec 2026) is how wide the evidence goes: the model ranks suspects from the manual, owner fixes and the same fault on other makes, the manual stays the final word on specs, and I make the call.
 
 I worked the design through with AI assistants as a sounding board and reference; the direction, constraints and key calls are mine. From Oct 6 to about Oct 15 that was Gemini; I moved the project to Claude when Gemini's usage limits kept dropping me to a much weaker model in the middle of building.
 
@@ -97,12 +97,14 @@ I worked the design through with AI assistants as a sounding board and reference
 5. **Bake the heavy work ahead of time (Oct 16).** A question about how Game Boy games fit in tiny memory became the per-code cards built on the PC overnight.
 6. **Read-only by default; two-way tests only behind interlocks (Oct 14, approved Oct 19), and they work on my car.** I ported the Subaru actuator-test logic from the open-source FreeSSM (GPL-3, C++) into Python, then added what FreeSSM doesn't have: every write is checked against an allowlist built from the ECU's own init reply, plus confirm-each-test, a 30 s auto-stop and a STOP ALL. From the deck I've switched my Forester's fans, relays and pumps on and off in test mode. I rejected a free-form "actuate" command and any model-issued ECU write.
 7. **Intake starts empty and has no preset bubbles (Oct 19).** Preset code and symptom chips were my car's history in disguise.
-8. **The manual comes first and wins (Oct 19).** Then cards, then other manual pages; chat must test my own theories rather than agree with me (Nov 1).
+8. **The manual comes first and wins (Oct 19).** Then cards, then other manual pages; chat must test my own theories rather than agree with me (Nov 1). Changed Dec 4 (call 14): the manual stays the final word on specs and procedures, but no longer fixes the order of the suspects.
 9. **One database per make, picked from the VIN (idea Oct 12, built Oct 16).** Each make can be rebuilt alone and the deck carries only what it needs.
 10. **The "factory-condition" insight (Oct 14–15).** Service manuals assume a stock car; extreme-use communities act like accelerated life tests. That shaped how community data sits next to the manual.
-11. **Local over rented compute (Oct 31, Nov 3).** I declined paid APIs and rented GPUs for forum extraction and picked the smaller local model after a blind A/B.
+11. **Local over rented compute (Oct 31, Nov 3).** I declined paid APIs and rented GPUs for forum extraction and picked the smaller local model after a blind A/B. (In late Nov I moved extraction and card baking to Google Colab to free the PC.)
 12. **Wheel alignment is its own project (Nov 4).** I split it out so the deck stays focused.
-13. **Deck models as strict quoters (approx. Oct 21).** Once the big PC models took over brainstorming, I tuned the on-deck models for low temperature and manual-only answers: boring and repetitive, but exactly what the manual says, which is right for an offline backup.
+13. **Deck models as strict quoters (approx. Oct 21).** Once the big PC models took over brainstorming, I tuned the on-deck models for low temperature and manual-only answers: boring and repetitive, but exactly what the manual says, which is right for an offline backup. Revisited Dec 2 (call 15).
+14. **Wide, then narrow (Dec 4).** A mechanic with 40 years in the trade beats someone with one car and a service manual, because faults look alike across cars. So the model ranks suspects from all the evidence, other makes included, cites each one and names the tests; the manual is the final word on specs and the source check; Python never reorders the list; I decide.
+15. **Fine-tune the deck model for more freedom (Dec 2).** The stock 4B runs on the NPU off battery, but its answers are too rigid. Fine-tuning is meant to let it reason across the evidence while keeping the citation rules. Experimental until it beats the stock model on real repairs, not just on my own checks.
 
 ---
 
@@ -132,6 +134,13 @@ I worked the design through with AI assistants as a sounding board and reference
 | Nov 7 | Coverage | All 53 make databases built | Stage 2 groundwork done |
 | Nov 8 | Trust | Full audit; grounding check on every number; wildcard rules rewritten; battery reader after the deck died on a flat pack | Catch invented values before they reach a repair |
 | Nov 10 | Community extraction | Subaru extraction finished; merge stopped mid-run, needs a rerun | I needed the GPU for the deck |
+| Nov 11 | Team mode | Subaru community layer merged; teamdeck: Claude, Gemini, GPT-OSS and local Qwen work a case together, Claude makes the call | Try the subscriptions I already pay for |
+| Nov 11–16 | One car, any laptop | One-car database builder and a separate laptop repo pinned to this one | Orange Pi 5s are pricey now; the streamed versions don't need one |
+| Nov 20 | No code comments | Comments removed; decisions moved to ADRs; a CI ratchet stops new ones | Comments went stale and hid hacks |
+| Nov 24 | De-bloat | diagent and shopdeck out of the public repo; the GUI split into one module per screen | One app, smaller files |
+| Late Nov | Colab | Community extraction and card baking moved to Google Colab: community data for 27 makes, about 11,000 cards across 20 makes | Free the PC's GPU |
+| Dec 2 | Fine-tuning | Prompts unified in one file; SFT + DPO pipeline for the deck model | The deck's stock answers are too rigid |
+| Dec 4–7 | Wide, then narrow | The model ranks suspects from all the evidence, other makes included; the manual is the final word on specs and the source check; I decide. New Suspects and Repair Plan screens. Qwen4-35B on llama.cpp becomes my Home model after an A/B on owner-confirmed fixes | A 40-year mechanic beats a manual alone |
 
 ---
 
@@ -278,9 +287,10 @@ I worked the design through with AI assistants as a sounding board and reference
 - **Versions:**
   - v1 (Oct 10–16): four-button GUI (Intake/Scan, Brainstorm/Chat, Finalize Diagnosis, Repair Guide) with two models.
   - v2 (Oct 25): separate test app ("diagent") where a model walks the manual's tree step by step, a human does the checks, every tool is read-only.
-  - current: main app stays two-model; diagent stays a test bench.
+  - v3 (Nov 11): team mode, an opt-in backend where several PC models work a case and Claude makes the call.
+  - current (Nov 24): one app; diagent removed from the repo; team mode stays opt-in.
 - **Why it changed:** I wanted to test whether a model can walk a tree honestly without putting an agent in charge of the real tool.
-- **Status:** Kept (main app); diagent in testing.
+- **Status:** Kept (one app, no agent framework); diagent retired.
 - **Options considered and rejected:** agent frameworks, model routers and gateways, a custom inference stack.
 
 #### On-deck models
@@ -290,13 +300,15 @@ I worked the design through with AI assistants as a sounding board and reference
   - v2 (Oct 16): Qwen3-1.7B (fast) + Qwen3-4B-Instruct (deep), 8-bit, on the NPU. A 4B "thinking" model is planned for Think Harder but not exported.
   - current (approx. Oct 21, with Home mode): once brainstorming moved to the big PC models, the deck models' job became strict, manual-bound answers: low temperature (0.1 on the deep model, 0.4 on the fast one), prompts that allow only the case, live data and manual text with real numbers quoted, and a grounding check that flags any spec not on a page in the prompt. (I tried fixed output caps per mode, but they cut answers off mid-sentence, so since Nov 1 the only limit is the context window.)
 - **Why it changed:** the 3B was poor at diagnosis; the 7B failed to load on the current runtime; the Qwen3 pair fits 16 GB with the app. Then, with the big models doing the thinking, the deck's job became a dependable offline backup. The answers are repetitive and don't brainstorm, but they say exactly what the manual says to do. That trade-off is intentional.
-- **Status:** Kept.
+  - Dec 2: the strict answers turned out too rigid: the models run fine on the NPU off battery, but they don't reason past the page in front of them. A fine-tuning pipeline (SFT + DPO) is training a deck model that reasons more freely while keeping the citation rules. Experimental; the stock models are still the default.
+- **Status:** Kept; fine-tuning in progress.
 - **Options considered and rejected:** the 1.7B "thinking" as a Think Harder fallback (I said no, Oct 31); several model names the earlier assistant claimed existed and didn't.
 
 #### Home mode (big models on my PC)
 - **Origin:** Oct 21: I actually reach for the big models.
 - **Versions:** v1 (Oct 21): chat on a 35B model, Final Diagnosis and Think Harder on 80B models, over a private network → v2 (Nov 1): Think Harder is two-pass (plan, then review) → current: falls back to the deck models when the PC is unreachable, rechecked every 60 s.
 - **Why it changed:** much better answers whenever the PC is reachable; offline still works.
+  - v3 (Dec 4–7): llama.cpp as a second PC backend; Qwen4-35B-A3B thinking at low effort became my Home model after it found the owner-confirmed fix in its top three in 69% of 51 fresh cases, against 51% for the Qwen3.6 setup. A MODELS switch picks deck, PC Ollama or PC llama.cpp.
 - **Status:** Kept. Works on the PC; calling it from the deck failed once (Nov 3), deck side still to check.
 - **Options considered and rejected:** cloud APIs.
 
@@ -314,16 +326,17 @@ I worked the design through with AI assistants as a sounding board and reference
   - v2 (Oct 16): `/wildcard` "Dr House" mode: five unlikely-but-possible causes.
   - v3 (Oct 19): chat is short and conversational, manual text only, rebuilt from scratch every turn.
   - v4 (Nov 1): chat adds cards and owner-confirmed fixes; must weigh my own proposed causes (fits, doesn't fit, quickest test).
-  - current (Nov 8): wildcard keeps long-shot ideas but every part, pin or number must be cited or marked "not in manual"; no persona, no anecdotes.
+  - v5 (Nov 8): wildcard keeps long-shot ideas but every part, pin or number must be cited or marked "not in manual"; no persona, no anecdotes.
+  - current (Dec 4): `/wide` adds owner-confirmed fixes for the same fault on every make, marked as background, so chat, debate and wildcard reason wide first, then narrow to this car.
 - **Why it changed:** I pasted a wildcard answer that invented parts, pins and anecdotes; the rule moved from "be creative" to "creative ideas, cited facts".
 - **Status:** Kept.
 - **Options considered and rejected:** splitting every message into two answers (muddied the case); `/actuate`.
 
 #### Final Diagnosis
 - **Origin:** Oct 10–16, the big model writes the verdict and repair guide.
-- **Versions:** v1 (Oct 16) one verdict → current (approx. Oct 31–Nov 1): SUMMARY plus up to five issue tabs and FULL TEXT; full procedure on save; community ideas added last, labelled "ideas only".
-- **Why it changed:** one block of text hid the alternatives; I like the tabbed layout.
-- **Status:** Kept.
+- **Versions:** v1 (Oct 16) one verdict → v2 (approx. Oct 31–Nov 1): SUMMARY plus up to five issue tabs and FULL TEXT; full procedure on save; community ideas added last, labelled "ideas only" → current (Dec 4–7): replaced as the main flow by Suspects (the model ranks causes from all the evidence, Python checks and colours every source, I tick what I confirmed and can re-rank) and a Repair Plan built almost entirely in Python. The old verdict is still a button.
+- **Why it changed:** one block of text hid the alternatives; then a single verdict left me out of the loop, when I'm the one running the tests.
+- **Status:** Changed.
 - **Options considered and rejected:** made-up probabilities ("85–90%") from the early phase.
 
 #### Voice
@@ -344,8 +357,8 @@ I worked the design through with AI assistants as a sounding board and reference
 - **Origin:** various.
 - **Versions:**
   - Chat-only app: dropped Oct 20 (the main app covers it).
-  - No-model "shopdeck" chart walker and work order: built approx. Oct 18–21, parked Oct 21 as "broken and buggy".
-  - Quick Ask (chat over any make DB without intake): built Nov 8.
+  - No-model "shopdeck" chart walker and work order: built approx. Oct 18–21, parked Oct 21 as "broken and buggy", removed from the repo Nov 24 (its useful parts went into a private office app).
+  - Quick Ask (chat over any make DB without intake): built Nov 8, kept private.
   - Wheel alignment: an early long-term idea (Oct 7), built as a deck screen (Nov 2), split into its own project (Nov 4).
 - **Why it changed:** each either duplicated the main app or belonged in its own project.
 - **Status:** mixed (see above).
@@ -398,9 +411,9 @@ I worked the design through with AI assistants as a sounding board and reference
 
 #### Baked cards
 - **Origin:** Oct 16, my Game Boy question: how did those games fit so much into so little?
-- **Versions:** v1 (Oct 18): 176 per-code cards for 1998–2002 Foresters, written on the PC from forum fixes, TSBs and the manual → v2 (Oct 31): part numbers masked for all makes → current (Nov 1): 1,686 cards for the 2003 Tahoe; secondary to the manual tree.
-- **Why it changed:** card outlines came from truncated manual text, so they stay a backup source only.
-- **Status:** Kept. Fine-tuning data prepared, not trained (parked).
+- **Versions:** v1 (Oct 18): 176 per-code cards for 1998–2002 Foresters, written on the PC from forum fixes, TSBs and the manual → v2 (Oct 31): part numbers masked for all makes → v3 (Nov 1): 1,686 cards for the 2003 Tahoe → current (late Nov): baked in Colab, 11,261 cards across 20 makes.
+- **Why it changed:** card outlines came from truncated manual text, so specs on a card always come from the manual tables.
+- **Status:** Kept. Cards are also training data for the fine-tuning pipeline (Dec 2).
 - **Options considered and rejected:** assembly or custom NPU kernels (no real gain; the bottleneck is memory bandwidth).
 
 #### Community knowledge (forums and owners)
@@ -409,9 +422,10 @@ I worked the design through with AI assistants as a sounding board and reference
   - v1 (Oct 16–18): card filter kept ~11% of threads and only "the fix".
   - v2 (Oct 25–31): two tiers: fix-reported threads get full extraction (tests, readings, ruled-out causes); all others become searchable, labelled "unchecked".
   - v3 (Nov 3): blind A/B between a 30B and a 9B local model: the 9B was faster and had fewer quote failures.
-  - current (Nov 10): Subaru extraction done; merge into the database stopped mid-run, needs a rerun; Chevy paused.
+  - v4 (Nov 11): Subaru merged and embedded.
+  - current (late Nov): extraction run in Colab; 27 makes done. Since Dec 4 the model may rank a cause on owner evidence, cited, instead of keeping it below the manual.
 - **Why it changed:** most useful reasoning was being thrown away.
-- **Status:** Changed; in progress.
+- **Status:** Changed; 27 makes done.
 - **Options considered and rejected:** rented GPUs and paid APIs (too expensive); bypassing Cloudflare or robots blocks; logged-in forum crawling (parked, ban risk).
 
 #### Failure-engineering layer
@@ -481,9 +495,9 @@ I worked the design through with AI assistants as a sounding board and reference
 
 #### Diagnosis accuracy scorecard
 - **Origin:** Oct 7–8, a "close ticket" step recording the actual fix.
-- **Versions:** v1 (Oct 7–8) idea → v2 (Oct 25) roadmap phase 2: "deck said vs actual fix" per job → current: not built; an idea to hide the confirmed fix in forum threads and score the top 3 is also unbuilt.
-- **Why it changed:** n/a.
-- **Status:** Open.
+- **Versions:** v1 (Oct 7–8) idea → v2 (Oct 25) roadmap phase 2: "deck said vs actual fix" per job → current (Dec 4–5): built for models, not jobs: cases from forum threads with an owner-confirmed fix, the fix hidden, scored by where the model ranks it (`tools/verdict_ab.py`, docs/BENCHMARK_QWEN4.md).
+- **Why it changed:** I needed a way to compare models on real repairs.
+- **Status:** Built for model A/Bs; one grader (me) and noisy answer keys. A per-job scorecard on real customer cars is still open.
 - **Options considered and rejected:** none.
 
 ---
@@ -518,12 +532,12 @@ I worked the design through with AI assistants as a sounding board and reference
 - **D5** (Oct 16) Exclude every table that can't cite a source.
 - **D6** (Oct 14–19) Read-only by default; ECU writes only on the TESTS screen with interlocks.
 - **D7** (Oct 16) Heavy work on the PC ahead of time; the deck only looks up.
-- **D8** (Oct 19) Source priority: manual tree, then card, then other manual pages, then general knowledge.
+- **D8** (Oct 19) Source priority: manual tree, then card, then other manual pages, then general knowledge. (Changed by D24.)
 - **D9** (Oct 19) Empty beats wrong: no loose-match fallbacks for specs.
 - **D10** (Oct 19) Python labels live data and answers scan-only tree steps.
 - **D11** (Oct 19) Intake starts empty, no preset chips.
 - **D12** (Oct 21) Home mode uses PC models over a private network; deck is the fallback.
-- **D23** (approx. Oct 21) Deck models run at low temperature with manual-only prompts; output limited only by the context window (fixed caps dropped Nov 1).
+- **D23** (approx. Oct 21) Deck models run at low temperature with manual-only prompts; output limited only by the context window (fixed caps dropped Nov 1). (Loosened by D25.)
 - **D13** (Oct 26) Dark-only UI with fixed colour meanings; keyboard-only.
 - **D14** (Oct 31) Community data in two tiers; unchecked threads labelled "ideas only".
 - **D15** (Oct 31) No rented GPUs or paid APIs for extraction.
@@ -534,6 +548,9 @@ I worked the design through with AI assistants as a sounding board and reference
 - **D20** (Nov 8) Automatic grounding check on every number in an answer.
 - **D21** (Nov 8) Wildcard: long-shot ideas allowed, facts must be cited.
 - **D22** (Nov 8) Battery gauge with safe shutdown; small UPS for pack swaps.
+- **D24** (Dec 4) Wide, then narrow: the model ranks suspects from all the evidence, other makes included, with citations and tests; the manual is the final word on specs and procedures; Python checks every source; I decide.
+- **D25** (Dec 2) Fine-tune the deck model for more freedom, keeping the citation rules (experimental; stock models stay default until it proves out).
+- **D26** (Dec 7) Qwen4-35B-A3B on llama.cpp as my Home model; Ollama stays the config default.
 
 ---
 
@@ -548,5 +565,5 @@ I worked the design through with AI assistants as a sounding board and reference
 - Why did Home mode fail from the deck on Nov 3?
 - Should the failure-engineering layer be built, and how to source it honestly?
 - Is a proper GM factory manual needed for the Tahoe, since the archive lacks its step tables?
-- Fix or retire the no-model chart walker?
-- When to finish the community merge for Subaru and run Chevy?
+- Does fine-tuning make the deck model a better diagnostician, or only better at passing my own checks? (Needs a second, blind grader.)
+- How do the Suspects and Repair Plan screens hold up on real jobs, and on cars that aren't mine or a friend's?
