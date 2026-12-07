@@ -70,14 +70,72 @@ def parse_candidates(text, most=MAX_CANDIDATES):
     return out
 
 
+_OPINION_HEADERS = ("suspect / known defects", "earlier visits", "saved debate", "saved wildcard")
+_OPINION_SUBFIELDS = ("for", "against", "cost", "clue", "test", "what settles it", "why", "evidence")
+
+
 def opinion_candidates(opinions_text):
     """The withheld opinion fields as candidates of their own, marked as someone's guess."""
     out = []
-    for ln in (opinions_text or "").splitlines():
-        label, _, val = ln.partition(":")
-        if val.strip():
+    section = ""
+    in_source_check = False
+    for raw in (opinions_text or "").splitlines():
+        ln = raw.strip()
+        if not ln:
+            continue
+        low = ln.lower()
+        if low.startswith("source check"):
+            in_source_check = True
+            continue
+        m_top = next((h for h in _OPINION_HEADERS if low.startswith(h)), None)
+        if m_top is not None:
+            in_source_check = False
+            label, _, val = ln.partition(":")
+            section = label.strip()[:80]
+            val = val.strip()
+            if not val:
+                continue
+            if re.match(r"^IDEA\s*:\s*(.+)$", val, re.I):
+                val = re.sub(r"^IDEA\s*:\s*", "", val, flags=re.I).strip()
+            elif re.match(r"^\d+[.)]\s+(.+)$", val):
+                val = re.sub(r"^\d+[.)]\s+", "", val).strip()
+            if val:
+                out.append({"name": val[:160], "from": section, "guess": True})
+            continue
+        if in_source_check:
+            continue
+        m_idea = re.match(r"^IDEA\s*:\s*(.+)$", ln, re.I)
+        if m_idea:
+            name = m_idea.group(1).strip()
+            if name:
+                out.append({"name": name[:160], "from": section or "IDEA", "guess": True})
+            continue
+        m_num = re.match(r"^(\d+)[.)]\s+(.+)$", ln)
+        if m_num and not raw.startswith("  ") and ("wildcard" in section.lower() or not section):
+            name = m_num.group(2).strip()
+            if name and not name.lower().startswith(("for:", "against:", "cost:", "clue:", "test:")):
+                out.append({"name": name[:160], "from": section or "Saved wildcard", "guess": True})
+            continue
+        label, sep, val = ln.partition(":")
+        if sep and label.strip().lower() in _OPINION_SUBFIELDS:
+            if out:
+                out[-1]["name"] = f"{out[-1]['name']}; {ln}"[:160]
+            continue
+        if sep and val.strip() and not section:
             out.append({"name": val.strip()[:160], "from": label.strip()[:80], "guess": True})
-    return out
+        elif out and not section.lower().startswith(("suspect", "earlier")):
+            continue
+        elif ln and section and out and out[-1]["from"] == section:
+            out[-1]["name"] = f"{out[-1]['name']} {ln}"[:160]
+    dedup, seen = [], set()
+    for c in out:
+        key = c["name"].lower()
+        if key not in seen:
+            seen.add(key)
+            dedup.append(c)
+        if len(dedup) >= MAX_CANDIDATES:
+            break
+    return dedup
 
 
 def check_prompt(top, case, ctx, cand):
@@ -147,7 +205,7 @@ def case_against(cands, case, window=6):
         pw = _part_words(c["name"])
         if not pw:
             continue
-        for field, kind in (("ruled_out", "verified good"), ("history", "replaced")):
+        for field, kind in (("ruled_out", "verified good"), ("history", "replaced"), ("chat_notes", "replaced")):
             hit = ""
             for clause in re.split(r"[.;,\n]", case.get(field) or ""):
                 toks = re.findall(r"[a-z0-9]{2,}", clause.lower())

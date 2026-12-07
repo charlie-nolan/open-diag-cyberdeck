@@ -217,6 +217,25 @@ def confirmed_fixes(r, text, k=3, chars=400):
         return []
 
 
+def cross_block(r, codes, text, cap, live=""):
+    """[ACROSS ALL CARS] (app/cross_make.py) when config "cross_make" is on: owner-confirmed fixes for the same generic
+    codes (or, with no codes, the same symptoms) on every make, grouped by mechanism. '' when off or on any error."""
+    on = CFG.get("cross_make")
+    if on == "auto":
+        on = ctx_factor() > 1
+    if not on or cap < 300:
+        return ""
+    try:
+        import cross_make
+        kb_dir = os.path.dirname(getattr(r, "kb_path", "") or "") or CFG.get("kb_dir", "")
+        return cross_make.block(kb_dir, codes, "" if codes else text, embed=getattr(r, "embed", None),
+                                car_model=getattr(r, "model", None), car_year=getattr(r, "year", None), cap=cap,
+                                own_db=getattr(r, "kb_path", None), live=live)
+    except Exception as e:
+        print(f"cross-make lookup skipped: {e}")
+        return ""
+
+
 def community_block(r, text, codes, cap, raw=True):
     """Community reports for a case, below the manual and the cards (10-31): what owners extracted threads
     say (comm_* tables, when the make has them), then the closest unchecked threads (kb/<make>.threads.db). Every
@@ -264,7 +283,17 @@ def community_block(r, text, codes, cap, raw=True):
         return ""
 
 
-def case_context(r, text, budget=2500, scraped=True, verified_only=False):
+def _extract_active_dtcs(text):
+    cleaned = []
+    for ln in (text or "").splitlines():
+        if re.match(r"^\s*(?:History|Verified good(?:\s*/\s*ruled out)?|Earlier visits\b)", ln, re.I):
+            continue
+        ln = re.sub(r"(?i)\b(?:no|not|without|never)\b[^.\n,;]{0,24}?\b[PBCU]\d{4}\b", " ", ln)
+        cleaned.append(ln)
+    return list(dict.fromkeys(c.upper() for c in re.findall(r"\b[PBCU]\d{4}\b", "\n".join(cleaned), re.I)))
+
+
+def case_context(r, text, budget=2500, scraped=True, verified_only=False, dtcs=None, live=""):
     """Manual text for a case, manual first (10-19). Each code's diagnostic procedure comes from
     procedures.py as whole numbered steps (the old cut kept ~600-1500 chars of a 3-18k step table, so the
     models never saw a step), with the steps that only ask which codes are set answered from the case.
@@ -273,16 +302,21 @@ def case_context(r, text, budget=2500, scraped=True, verified_only=False):
     everything not from a manual (cards, TSB/complaint/forum snippets). verified_only=True keeps the manual first
     and adds only fixes owners confirmed (the card's causes, extracted community fixes), not the unchecked
     threads: chat uses that since 11-01 (it dismissed real ideas for not being on the tree)."""
-    codes = list(dict.fromkeys(c.upper() for c in re.findall(r"\b[PBCU]\d{4}\b", text.upper())))
+    if dtcs is not None:
+        codes = list(dict.fromkeys(c.upper() for c in dtcs if re.fullmatch(r"[PBCU]\d{4}", (c or "").strip(), re.I)))
+    else:
+        codes = _extract_active_dtcs(text)
     if not codes or not hasattr(r, "card") or not getattr(r, "db", None):
         if scraped or not hasattr(r, "search_fsm"):
             comm = community_block(r, text, [], budget // 6, raw=not verified_only) if scraped else ""
+            wide = cross_block(r, codes, text, budget // 6, live) if scraped else ""
+            comm = "\n\n".join(x for x in (wide, comm) if x)
             if verified_only and hasattr(r, "search_fsm"):
-                manual = "\n\n".join(r.search_fsm(text, k=2))[:max(0, budget - len(comm))]
+                manual = _fit("\n\n".join(r.search_fsm(text, k=2)), max(0, budget - len(comm)))
             else:
                 manual = r.context_for(text, budget=budget - len(comm))
             return "\n\n".join(x for x in (manual, comm) if x)
-        return "\n\n".join(r.search_fsm(text, k=2))[:budget]
+        return _fit("\n\n".join(r.search_fsm(text, k=2)), budget)
     head = (f"[CODES TOGETHER] {', '.join(codes)}: this car has all of them at once; treat them as one problem."
             if len(codes) > 1 else "")
     defs, procs, seen = [], [], set()
@@ -319,6 +353,9 @@ def case_context(r, text, budget=2500, scraped=True, verified_only=False):
     parts = [x for x in [head] + defs + blocks + cards + pages if x]
     comm = (community_block(r, query, codes, budget // 6, raw=not verified_only)
             if scraped else "")
+    wide = cross_block(r, codes, text, budget // 6, live) if scraped else ""
+    if wide:
+        comm = "\n\n".join(x for x in (wide, comm) if x)
     out, used = [], len(comm)
     for part in parts:
         part = _fit(part, budget - used)
@@ -416,6 +453,25 @@ def focus_specs(job, specs):
 
 
 CASE_MAX_CHARS = 2500
+ACTIVE_MGR = None
+
+
+def ctx_factor():
+    """How many times the deck's context the model answering now has: 1 on the deck, up to 3 when desktop
+    Ollama/PC models (16k) answer."""
+    m = ACTIVE_MGR
+    scale = max(1.0, min(3.0, CFG["home_context_len"] / max(1, CFG["max_context_len"])))
+    if m is None:
+        return scale if CFG.get("backend") == "ollama" else 1.0
+    if not getattr(m, "home", False):
+        if getattr(m, "backend", "") == "ollama" or CFG.get("backend") == "ollama":
+            return scale
+        return 1.0
+    if getattr(m, "pc_why", None) or not getattr(m, "on_pc", None):
+        return 1.0
+    return scale
+
+
 CHART_READS_MAX = 6000
 SCREENS = (("intake", "1. INTAKE && SCAN"), ("maint", "2. MAINTENANCE"), ("chat", "3. BRAINSTORM / CHAT"),
            ("verdict", "4. FINAL DIAGNOSIS"), ("sop", "5. REPAIR GUIDE (SOP)"), ("parts", "6. PARTS"),

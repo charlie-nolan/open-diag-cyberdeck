@@ -360,34 +360,37 @@ try:
 
         def __init__(self, cfg, words=()):
             super().__init__()
-            self.cfg, self.words, self.proc = cfg, list(words), None
+            self.cfg, self.words, self.proc = dict(cfg), list(words), None
 
         def run(self):
             d = tempfile.mkdtemp(prefix="deckvoice_")
-            cfg_path, words_path = os.path.join(d, "cfg.json"), os.path.join(d, "words.json")
-            with open(cfg_path, "w") as f:
-                json.dump(self.cfg, f)
-            with open(words_path, "w") as f:
-                json.dump(self.words, f)
-            self.proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--worker", cfg_path, words_path],
-                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-            for line in self.proc.stdout:
-                try:
-                    msg = json.loads(line)
-                except ValueError:
-                    continue
-                if "status" in msg:
-                    self.status.emit(msg["status"])
-                if "cmd" in msg:
-                    self.status.emit(f"heard: {msg.get('heard', '')}")
-                    self.command.emit(msg["cmd"], msg.get("arg", ""))
-                if "note" in msg:
-                    self.note.emit(msg["note"])
-            code = self.proc.wait()
-            if code not in (0, None):
-                if code != MIC_LOST:
-                    self.status.emit("voice stopped: press MIC to restart it")
-                self.note.emit("")
+            try:
+                cfg_path, words_path = os.path.join(d, "cfg.json"), os.path.join(d, "words.json")
+                with open(cfg_path, "w") as f:
+                    json.dump(dict(self.cfg), f)
+                with open(words_path, "w") as f:
+                    json.dump(self.words, f)
+                self.proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--worker", cfg_path, words_path],
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+                for line in self.proc.stdout:
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if "status" in msg:
+                        self.status.emit(msg["status"])
+                    if "cmd" in msg:
+                        self.status.emit(f"heard: {msg.get('heard', '')}")
+                        self.command.emit(msg["cmd"], msg.get("arg", ""))
+                    if "note" in msg:
+                        self.note.emit(msg["note"])
+                code = self.proc.wait()
+                if code not in (0, None):
+                    if code != MIC_LOST:
+                        self.status.emit("voice stopped: press MIC to restart it")
+                    self.note.emit("")
+            finally:
+                shutil.rmtree(d, ignore_errors=True)
 
         def send(self, line):
             if self.proc and self.proc.poll() is None:

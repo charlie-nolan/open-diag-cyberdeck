@@ -91,7 +91,9 @@ class SubaruTests:
         self._allowed = {CLEAR_MEMORY} | {(a, 0x00) for a in self.act_addrs} | \
                         {(a["addr"], 1 << (a["addr_bit"] - 1)) for a in self.actuators}
         self._lock = threading.Lock()
+        self._state_lock = threading.RLock()
         self._stop = threading.Event()
+        self._stop_gen = 0
         self._thread = None
         self.running = None
         self.ended = ""
@@ -170,20 +172,25 @@ class SubaruTests:
             self.stop()
         if not 0 <= index < len(self.actuators):
             raise Refused("No such test on this ECU.")
+        with self._state_lock:
+            gen = self._stop_gen
         self.preflight()
         act = self.actuators[index]
         addr, bit = act["addr"], 1 << (act["addr_bit"] - 1)
-        if not self._zero_all():
-            self._zero_all()
-            raise Refused("The ECU didn't confirm the stop-all write, so the test wasn't started.")
-        if self._write(addr, bit) is None:
-            self._zero_all()
-            raise Refused("The ECU didn't confirm the test write. Nothing is running.")
-        self._stop.clear()
-        self.running, self.ended = act["title"], ""
-        self._thread = threading.Thread(target=self._repeat, args=(addr, bit, max_s), daemon=True)
-        self._thread.start()
-        return act["title"]
+        with self._state_lock:
+            if gen != self._stop_gen:
+                raise Refused("Stopped during preflight.")
+            if not self._zero_all():
+                self._zero_all()
+                raise Refused("The ECU didn't confirm the stop-all write, so the test wasn't started.")
+            if self._write(addr, bit) is None:
+                self._zero_all()
+                raise Refused("The ECU didn't confirm the test write. Nothing is running.")
+            self._stop.clear()
+            self.running, self.ended = act["title"], ""
+            self._thread = threading.Thread(target=self._repeat, args=(addr, bit, max_s), daemon=True)
+            self._thread.start()
+            return act["title"]
 
     def _repeat(self, addr, bit, max_s):
         end = time.monotonic() + max_s
@@ -210,21 +217,27 @@ class SubaruTests:
                 self.ended = "stopped: the ECU stopped answering"
                 break
         if not self._stop.is_set():
-            try:
-                ok = self._zero_all()
-            except Exception:
-                ok = False
-            self.off_confirmed = ok
-            self.running = None
+            with self._state_lock:
+                if not self._stop.is_set():
+                    try:
+                        ok = self._zero_all()
+                    except Exception:
+                        ok = False
+                    self.off_confirmed = ok
+                    self.running = None
 
     def stop(self):
         """Stop the running test (if any) and write 0x00 to every actuator byte. True if the ECU confirmed."""
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(2.0)
+        with self._state_lock:
+            self._stop_gen += 1
+            self._stop.set()
+            t = self._thread
             self._thread = None
-        self.running = None
-        return self._zero_all() if self.act_addrs else True
+        if t is not None:
+            t.join(2.0)
+        with self._state_lock:
+            self.running = None
+            return self._zero_all() if self.act_addrs else True
 
     def stop_all(self):
         """FreeSSM stopAllActuators: some actuators start by themselves at key-on with the connector joined.
@@ -245,7 +258,8 @@ class SubaruTests:
             if self.running:
                 self.stop()
         finally:
-            self.link.close()
+            with self._lock:
+                self.link.close()
 
 
 def open_subaru(adapter, port, variant_name="", cache_dir=None):

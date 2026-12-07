@@ -2,12 +2,13 @@
 import json
 import live_data
 import os
+import re
 import sqlite3
 import telemetry_ref
 import threading
 import time
 from ui.config import CFG
-from ui.context import CASE_MAX_CHARS, CHART_READS_MAX, DRIVE_KEY, OPINION_FIELDS
+from ui.context import CASE_MAX_CHARS, CHART_READS_MAX, DRIVE_KEY, OPINION_FIELDS, ctx_factor
 
 
 class Session:
@@ -102,6 +103,12 @@ class Session:
         """The OPINION_FIELDS that are filled in, labelled; '' when there are none."""
         return "\n".join(f"{label}: {self.get(k)}" for k, label in OPINION_FIELDS if (self.get(k) or "").strip())
 
+    def retrieval_query(self, extra=""):
+        """Return (active_dtcs, query_text) built strictly from active dtcs, symptoms, and extra."""
+        dtcs = list(dict.fromkeys(c.upper() for c in re.findall(r"\b[PBCU]\d{4}\b", self.get("dtcs") or "", re.I)))
+        parts = dtcs + [self.get("symptoms") or "", extra or ""]
+        return dtcs, " ".join(p.strip() for p in parts if p and p.strip())
+
     def case_summary(self, exclude=()):
         """exclude: keys left out (the blind first pass leaves out OPINION_FIELDS)."""
         drive = self.get(DRIVE_KEY["key"]()) or self.get("drive_log")
@@ -129,18 +136,32 @@ class Session:
             out += "\nLive data against this car's manual (zones and status worked out by the deck):\n" + zones
         if self.get("saved_debate") and "saved_debate" not in exclude:
             out += "\nSaved debate (competing explanations weighed, unresolved):\n" + self.get("saved_debate")
+        if self.get("wide_evidence") and "wide_evidence" not in exclude:
+            out += "\n" + self.get("wide_evidence")
         if self.get("saved_wildcard") and "saved_wildcard" not in exclude:
             out += ("\nSaved wildcard ideas (long shots the mechanic wanted kept; unproven, weigh against the "
                     "evidence):\n" + self.get("saved_wildcard"))
-        if len(out) > CASE_MAX_CHARS:
-            out = out[:CASE_MAX_CHARS] + " [...]"
-        if drive:
-            out += "\nTEST DRIVE LOG (a series of readings taken while driving, not one snapshot):\n" + drive
+        cap = int(CASE_MAX_CHARS * ctx_factor())
+        tail = []
         notes = self.get("chat_notes")
+        if drive:
+            d_budget = int(min(2800, cap * 0.34))
+            d_head = "\nTEST DRIVE LOG (a series of readings taken while driving, not one snapshot):\n"
+            if d_budget > len(d_head) + 60:
+                tail.append(d_head + drive[:d_budget - len(d_head)])
         if notes:
-            room = 3500 if DRIVE_KEY["key"]() == "drive_log" else 900
-            out += ("\nTHE MECHANIC'S OWN NOTES FROM CHAT (their words, newest last; anything they say they replaced, "
-                    "checked or tested counts as verified unless the case shows otherwise):\n" + notes[-room:])
+            n_budget = int(min(3500, cap * 0.28))
+            n_head = ("\nTHE MECHANIC'S OWN NOTES FROM CHAT (their words, newest last; anything they say they "
+                      "replaced, checked or tested counts as verified unless the case shows otherwise):\n")
+            if n_budget > len(n_head) + 60:
+                tail.append(n_head + notes[-(n_budget - len(n_head)):])
+        tail_str = "".join(tail)
+        base_cap = max(400, cap - len(tail_str))
+        if len(out) > base_cap:
+            out = out[:max(0, base_cap - 6)] + " [...]"
+        out = out + tail_str
+        if len(out) > cap:
+            out = out[:cap]
         if self.get("chart_reads") and DRIVE_KEY["key"]() == "drive_log":
             out += ("\nCHARM DIAGNOSTIC CHARTS for this case's codes (read from the manual's pictures by a vision "
                     "model; follow their steps, but numbers marked unverified need checking on the picture):\n"

@@ -86,6 +86,9 @@ from ui.screens.maintenance import MaintenanceScreen
 from ui.screens.verdict import VerdictScreen
 from ui.screens.parts import RepairPartsScreen
 from ui.screens.two_way import TwoWayTestsScreen
+import faithfulness
+import ui.context
+from ui.context import ctx_factor
 
 
 class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, MaintenanceScreen, VerdictScreen, RepairPartsScreen, TwoWayTestsScreen, QMainWindow):
@@ -107,6 +110,7 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
             self.retriever = NullRetriever()
             self.kb_msg = f"manual database failed to open: {e}"
         self.mgr = ModelManager(CFG)
+        ui.context.ACTIVE_MGR = self.mgr
         self.preload = None
         if self.mgr.backend == "rkllm":
             self.preload = PreloadWorker(self.mgr)
@@ -115,6 +119,9 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         self.worker = None
         self.obd_worker = None
         self.test_worker = None
+        self._lookup_gen = 0
+        self._case_gen = 0
+        self._skip_source_check = False
         self.chat_started = False
         self.chat_hist = []
         self.last_case = self.session.case_summary()
@@ -143,13 +150,16 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         self.lbl_llm.setObjectName("chip")
         top.addWidget(title, 1)
         top.addWidget(self.lbl_llm, 1)
-        if self.mgr.home:
-            self.b_deck_only = QPushButton("DECK ONLY")
-            self.b_deck_only.setCheckable(True)
-            self.b_deck_only.setChecked(self.mgr.deck_only)
-            self.b_deck_only.setToolTip("On: don't look for the home PC, answer with the deck's own models. Remembered.")
-            self.b_deck_only.toggled.connect(self.act_deck_only)
-            top.addWidget(self.b_deck_only)
+        self.cmb_source = QComboBox()
+        for label, key in (("MODELS: DECK", "deck"), ("MODELS: PC OLLAMA", "ollama"), ("MODELS: PC LLAMA.CPP", "llamacpp")):
+            self.cmb_source.addItem(label, key)
+        self.cmb_source.setCurrentIndex(self.cmb_source.findData(self._source_key()))
+        self.cmb_source.setToolTip("Which models answer, picked by hand. DECK: this deck's own models (RKLLM on the "
+                                   "deck). PC OLLAMA / PC LLAMA.CPP: the home PC's server; when the PC can't be reached "
+                                   "the deck's own models answer and the label says why. Remembered.")
+        self.cmb_source.currentIndexChanged.connect(lambda _i: self.act_source(self.cmb_source.currentData()))
+        if type(self.mgr).__name__ == "ModelManager":
+            top.addWidget(self.cmb_source)
         lay.addLayout(top)
 
         nav = ReflowRow()
@@ -213,23 +223,39 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         out = getattr(self, f"txt_{SCREENS[self.stack.currentIndex()][0]}")
         self._say(out, f"[error] {msg}", T.RED)
 
-    def act_deck_only(self, on):
+    def _source_key(self):
+        if not getattr(self.mgr, "home", False) or getattr(self.mgr, "deck_only", False):
+            return "deck"
+        return "llamacpp" if CFG.get("home_api") == "llamacpp" else "ollama"
+
+    def act_source(self, key):
+        """The model switch: deck (RKLLM), PC Ollama or PC llama.cpp. Saved to config.json (home, home_api, deck_only)."""
         if self.worker is not None and self.worker.isRunning():
-            self.b_deck_only.blockSignals(True)
-            self.b_deck_only.setChecked(not on)
-            self.b_deck_only.blockSignals(False)
+            self.cmb_source.blockSignals(True)
+            self.cmb_source.setCurrentIndex(self.cmb_source.findData(self._source_key()))
+            self.cmb_source.blockSignals(False)
             self.lbl_llm.setText("busy: wait for the current answer, or press STOP")
             self.lbl_llm.setStyleSheet(BUSY)
             return
+        on_deck = key == "deck"
+        if not on_deck:
+            CFG["home_api"] = key
+            save_config_key("home_api", key)
+            CFG["home"] = self.mgr.home = True
+            save_config_key("home", True)
+        self.act_deck_only(on_deck)
+
+    def act_deck_only(self, on):
         self.mgr.set_deck_only(on)
         save_config_key("deck_only", bool(on))
-        if on and self.mgr.backend == "rkllm" and "fast" not in self.mgr.models:
+        if on and self.mgr.backend == "rkllm" and self.mgr.get_loaded("fast") is None:
             self.preload = PreloadWorker(self.mgr)
             self.preload.start()
         self._llm_idle()
 
     def _llm_idle(self):
-        self.lbl_llm.setText(f"[{self.mgr.backend}] fast: {self.mgr.label('fast')} | deep: {self.mgr.label('deep')} (idle)")
+        where = "home PC" if self.mgr.home and not self.mgr.pc_why else self.mgr.backend
+        self.lbl_llm.setText(f"[{where}] fast: {self.mgr.label('fast')} | deep: {self.mgr.label('deep')} (idle)")
         self.lbl_llm.setStyleSheet(IDLE)
 
     def _say(self, out, text, color=None, who=None, raw=False):
@@ -353,11 +379,25 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         """case_context off the UI thread, then then(ctx) back on it. The first lookup on a big make loads the
         embedding model and the car's vectors: seconds on the PC, a minute or more on the deck, and the window
         looked crashed while it waited (11-02)."""
-        w = CaseContextWorker(self.retriever, text, budget, **kw)
+        self._lookup_gen = getattr(self, "_lookup_gen", 0) + 1
+        gen = self._lookup_gen
+        w = CaseContextWorker(self.retriever, text, int(budget * ctx_factor()), **kw)
         self.lookups = [x for x in getattr(self, "lookups", []) if x.isRunning()] + [w]
         self.lbl_llm.setText("LOOKING UP THE MANUAL...")
         self.lbl_llm.setStyleSheet(BUSY)
-        w.result.connect(then)
+
+        def deliver(ctx, g=gen, cb=then):
+            if g != getattr(self, "_lookup_gen", 0):
+                if not any(x.isRunning() for x in getattr(self, "lookups", [])) and not (
+                        self.worker is not None and self.worker.isRunning()):
+                    self._llm_idle()
+                return
+            if not any(x.isRunning() for x in getattr(self, "lookups", [])) and not (
+                    self.worker is not None and self.worker.isRunning()):
+                self._llm_idle()
+            cb(ctx)
+
+        w.result.connect(deliver)
         w.start()
 
     def _busy(self):
@@ -375,17 +415,22 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
             return True
         return False
 
-    def answer_room(self, prompt):
+    def answer_room(self, prompt, system_prompt=""):
         """Tokens the answer may use: whatever the model's context has left after the prompt. Answers end where
         the model ends them (the prompt says how long); this only stops one that would overflow the context.
         11-01: fixed caps per mode (700 for wildcard, 300 for chat...) cut answers off mid-sentence."""
         on_pc = bool(getattr(self.mgr, "home", False)) and not getattr(self.mgr, "pc_why", None)
         ctx = CFG["home_context_len"] if on_pc else CFG["max_context_len"]
-        return max(256, ctx - int(len(prompt) / 3.0) - 128)
+        total_chars = len(prompt) + len(system_prompt)
+        return max(256, ctx - int(total_chars / 2.4) - 220)
 
-    def _run(self, role, prompt, out: QTextEdit, on_done, keep_history=False, temperature=None):
-        """Stream one model answer into out. Its length is set by answer_room(): the prompt says how long to be."""
-        self.worker = GenWorker(self.mgr, role, prompt, keep_history, self.answer_room(prompt), temperature)
+    def _run(self, role, prompt, out: QTextEdit, on_done, keep_history=False, max_new_tokens=None, temperature=None,
+             check=True, check_against=None):
+        """Stream one model answer into out, optionally running the source check against the manual pages."""
+        sys_prompt = FAST_SYSTEM if role == "fast" else DEEP_SYSTEM
+        room = self.answer_room(prompt, sys_prompt)
+        max_new_tokens = min(max_new_tokens, room) if max_new_tokens else room
+        self.worker = GenWorker(self.mgr, role, prompt, keep_history, max_new_tokens, temperature)
         plain = QTextCharFormat()
         plain.setForeground(QColor(T.TEXT))
 
@@ -405,7 +450,16 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
             if "[LLM error" in text:
                 self.lbl_llm.setText("model error: see the answer box")
                 self.lbl_llm.setStyleSheet(ERR)
+            self._skip_source_check = False
             on_done(text)
+            if check and "[LLM error" not in text and not self._skip_source_check:
+                try:
+                    probs, found = faithfulness.check(text, check_against or prompt)
+                    rep = faithfulness.format_report(probs, found)
+                except Exception as e:
+                    rep = f"[source check] failed: {e}"
+                if rep:
+                    self._say(out, rep, T.AMBER if "not found" in rep or "failed" in rep else T.MUTED)
 
         self.worker.token.connect(tok)
         self.worker.status.connect(status)
@@ -414,7 +468,8 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
 
     def act_stop(self):
         if self.worker is not None and self.worker.isRunning():
-            model = self.mgr.models.get(self.worker.role)
+            self.worker._aborted = True
+            model = self.mgr.get_loaded(self.worker.role)
             if model:
                 model.abort()
 
@@ -445,10 +500,15 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
             self.chart_worker.wait(10000)
         if self.obd_worker is not None:
             self.obd_worker.wait(3000)
-        for w in [getattr(self, "case_worker", None), getattr(self, "preload", None)] + getattr(self, "lookups", []) + \
-                getattr(self, "warmers", []):
+        for w in ([getattr(self, "case_worker", None), getattr(self, "preload", None)]
+                  + getattr(self, "lookups", []) + getattr(self, "warmers", [])):
             if w is not None:
                 w.wait(60000)
+        for w in ([getattr(self, "vin_worker", None)]
+                  + getattr(self, "_pic_workers", [])
+                  + getattr(self, "idea_workers", [])):
+            if w is not None:
+                w.wait(10000)
         self.mgr.release_all()
         super().closeEvent(e)
 
@@ -486,6 +546,11 @@ def main():
 
     def hook(etype, value, tb):
         traceback.print_exception(etype, value, tb)
+        try:
+            traceback.print_exception(etype, value, tb, file=crash_log)
+            crash_log.flush()
+        except Exception:
+            pass
         bus.error.emit(f"{etype.__name__}: {value}")
 
     sys.excepthook = hook

@@ -256,6 +256,7 @@ class IntakeScreen:
         """Load the make's knowledge DB (startup, Make dropdown, VIN, or the SSM reply)."""
         if make == CFG["make"] and hasattr(self, "lbl_kb") and self.lbl_kb.text():
             return
+        self._lookup_gen = getattr(self, "_lookup_gen", 0) + 1
         self.kb_msg = use_make(make)
         try:
             self.retriever = make_retriever(CFG)
