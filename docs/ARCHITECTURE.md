@@ -18,7 +18,7 @@ flowchart LR
         CHARM["CHARM / Operation CHARM<br/>service info, all makes"]
         FSM["Factory service manual PDFs<br/>(+ optional LEMON manuals)"]
         NHTSA["NHTSA: TSBs, complaints,<br/>recalls, investigations"]
-        FORUM["Reddit + forum threads,<br/>Mechanics StackExchange"]
+        FORUM["Reddit + forum threads<br/>(Wayback Machine copies),<br/>Mechanics StackExchange"]
         RR["RomRaider / FreeSSM defs,<br/>OBD-II PID tables"]
         VPIC["NHTSA vPIC VIN data"]
         BOOKS["Public-domain repair books<br/>(Army/Navy manuals, EPA, Wikipedia)"]
@@ -31,6 +31,7 @@ flowchart LR
         B4["bake_cards.sh<br/>one card per DTC"]
         B5["build_telemetry.py<br/>healthy zones from the manual"]
         B6["build_general_kb.py"]
+        B7["makes/make_pipeline.py<br/>every other make from a profile:<br/>same steps, one command per make"]
         EMB["embed<br/>Qwen3-Embedding-0.6B<br/>int8 vectors"]
     end
 
@@ -56,6 +57,11 @@ flowchart LR
     B4 --> MK
     B5 --> MK
     BOOKS --> B6 --> GEN
+    CHARM --> B7
+    NHTSA --> B7
+    FORUM --> B7
+    B7 --> MK
+    B7 --> B3
     EMB -. "vectors for search" .-> MK
     EMB -.-> TH
     EMB -.-> GEN
@@ -247,7 +253,7 @@ card up. Two jobs: pull confirmed fixes out of forum threads, then write and che
 
 ```mermaid
 flowchart TB
-    subgraph J1["Job 1: extract confirmed fixes (small model, Qwen3-8B)"]
+    subgraph J1["Job 1: extract confirmed fixes (small model, Qwen3.5-9B)"]
         TH["Reddit + forum threads<br/>for this make"] --> F["Keyword filter, no model<br/>(codes, symptoms, 'fixed', 'turned out'...)"]
         F --> X{{"Model reads each thread → JSON:<br/>car, codes, fix, part, cause bucket,<br/>confirmed? + a quoted sentence as evidence"}}
         X --> Q{"Is the quote really<br/>in the thread?"}

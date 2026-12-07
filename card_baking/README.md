@@ -15,7 +15,7 @@ are 11,261 cards across 20 makes, most baked in Google Colab with `colab/cyberde
 | `extract_fixes.py` | Job 1. Reads forum threads, keeps likely repair threads with a keyword filter, and asks a small model for car, codes, fix and whether it was confirmed. Every extract has to quote the sentence it came from; if the quote isn't in the thread, it doesn't count as confirmed. |
 | `bake_cards.py` | Job 2. For each code: FSM procedure (plus the sections it says to refer to), confirmed forum fixes counted per cause, TSBs and recalls. The card model writes the card with a source id on every claim, then a second pass drops any claim its sources don't support. |
 | `llm.py` | Client for llama-server. Forces JSON that matches a schema, thinking off. |
-| `serve_extract.sh` | llama-server for job 1: Qwen3-8B Q4 fully on the 3070, 4 slots, port 8080. |
+| `serve_extract.sh` | llama-server for job 1, fully on the 3070, 4 slots, port 8080. The extraction runs since the Nov 3 blind test use Qwen3.5-9B Q4 (see `docs/COMMUNITY_DATA.md`); the script's `MODEL` default is still the older Qwen3-8B, so set `MODEL` to the 9B GGUF. |
 | `serve_cards.sh` | llama-server for job 2: Qwen 3.6-35B-A3B Q4, experts in RAM (`--n-cpu-moe`), port 8081. |
 | `run_bake.sh` | One command for both jobs (`sample`, `extract`, `cards`, `all`). |
 | `free_resources.sh` | Clears GPU, CPU and RAM before each job; keeps the desktop and other cyberdeck work running. |
