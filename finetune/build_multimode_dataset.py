@@ -28,16 +28,20 @@ import time
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"), os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb")]
 import answer_check
 import build_diag_dataset as bdd
+import community_ref
+import cross_make as CM
 import faithfulness
 import live_data
 from ui import prompts as P
 import verdict_steps as VS
 import wildcard_check
+import workflow as W
 from kb_retriever import Retriever
 
 YT_DB = os.path.expanduser("~/youtube_cache/youtube_raw.db")
 SE_DB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb", "stackexchange_qa.db")
-DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+DEFAULT_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+DATA_DIR = DEFAULT_DATA_DIR
 KB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb")
 
 SE_DIAG_TAGS = {
@@ -169,6 +173,78 @@ def validate_sop(answer, prompt):
     return True, "ok"
 
 
+def _same_cause(a, b):
+    na = re.sub(r"[^a-z0-9]+", " ", (a or "").lower()).strip()
+    nb = re.sub(r"[^a-z0-9]+", " ", (b or "").lower()).strip()
+    if not na or not nb:
+        return False
+    if na in nb or nb in na:
+        return True
+    wa = {w for w in na.split() if len(w) > 2}
+    wb = {w for w in nb.split() if len(w) > 2}
+    return bool(wa and wb and len(wa & wb) >= max(2, int(round(min(len(wa), len(wb)) * 0.75))))
+
+
+def validate_suspects(answer, prompt, refs=None, expect_ruled_out=(), max_words=760):
+    text = (answer or "").strip()
+    if not text or len(text) < 120:
+        return False, "empty"
+    if len(text.split()) > max_words:
+        return False, f"too_long ({len(text.split())}w)"
+    if re.search(r"\b\d+(?:-\d+)?\s*%\s*(?:chance|likely|likelihood|probability|odds)\b", text, re.I):
+        return False, "has_percentage"
+    if not W.first_check(text):
+        return False, "missing_first_check"
+    parsed = W.parse_suspects(text)
+    if not (2 <= len(parsed) <= 5):
+        return False, f"bad_suspect_count:{len(parsed)}"
+    use_refs = refs if refs is not None else W.refs_from_prompt(prompt)
+    fc = W.first_check(text)
+    if W.line_source(fc, prompt, use_refs)[0] == "bad":
+        return False, "bad_first_check_source"
+    colours = {"OK": "g", "AMBER": "a", "TEXT": "t", "GREY": "gr", "RED": "r"}
+    for s in parsed:
+        if not all((s.get(k) or "").strip() for k in ("WHY", "EVIDENCE", "TESTS", "REPAIR")):
+            return False, "missing_suspect_field"
+        for ro in expect_ruled_out:
+            if _same_cause(ro, s["name"]):
+                return False, f"repeated_ruled_out:{s['name'][:40]}"
+        _, counts, _ = W.coloured(s, prompt, colours, use_refs)
+        if counts.get("bad", 0) > 0:
+            return False, f"bad_source_tags:{counts['bad']}"
+    fp, _ = faithfulness.check(W.expand(text, use_refs), W.expand(prompt, use_refs))
+    if fp:
+        return False, f"faithfulness:{len(fp)} ({fp[0][:60]})"
+    return True, "ok"
+
+
+def validate_brief(answer, prompt):
+    text = (answer or "").strip()
+    w = len(text.split())
+    if w < 45 or w > 260:
+        return False, f"bad_len ({w}w)"
+    if re.search(r"(?m)^\s*(?:#{1,6}\s|[-*•]\s|\d+[.)]\s|===|SUMMARY:|ISSUE\s+\d|SUSPECT\s+\d)", text):
+        return False, "has_headings_or_list"
+    if re.search(r"\$\s?\d", text) or W.REF_RE.search(text):
+        return False, "has_price_or_ref_id"
+    probs, _ = faithfulness.check(text, prompt)
+    if probs:
+        return False, f"faithfulness:{len(probs)}"
+    return True, "ok"
+
+
+def validate_customer(answer, prompt):
+    text = (answer or "").strip()
+    w = len(text.split())
+    if w < 40 or w > 300:
+        return False, f"bad_len ({w}w)"
+    if re.search(r"(?m)^\s*(?:#{1,6}\s|===)", text):
+        return False, "has_headings"
+    if re.search(r"\$\s?\d", text) or W.REF_RE.search(text) or W.TAG_RE.search(text):
+        return False, "has_price_or_tag"
+    return True, "ok"
+
+
 def _resolve_model_year(db_path, hint):
     """Resolve canonical (model, year) from vehicle table using a free-text vehicle hint."""
     yr = None
@@ -259,7 +335,7 @@ def load_jsonl(path):
 def build_youtube_pack(teacher, rng, limit=0):
     out_d_p = os.path.join(DATA_DIR, "sft_youtube_deep.jsonl")
     out_f_p = os.path.join(DATA_DIR, "sft_youtube_fast.jsonl")
-    if os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= 40:
+    if os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= (min(40, limit) if limit else 40):
         print(f"[SKIP] YouTube pack already built ({out_d_p})", flush=True)
         return load_jsonl(out_d_p), load_jsonl(out_f_p)
 
@@ -359,16 +435,18 @@ def build_youtube_pack(teacher, rng, limit=0):
     return deep_out, fast_out
 
 
-def build_nocode_pack(teacher, rng, per_make=7):
+def build_nocode_pack(teacher, rng, per_make=7, max_total=0):
     out_d_p = os.path.join(DATA_DIR, "sft_nocode_deep.jsonl")
     out_f_p = os.path.join(DATA_DIR, "sft_nocode_fast.jsonl")
-    if os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= 80:
+    if os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= (max_total or 80):
         print(f"[SKIP] No-code pack already built ({out_d_p})", flush=True)
         return load_jsonl(out_d_p), load_jsonl(out_f_p)
 
     deep_out, fast_out = [], []
     print(f"\n=== [2/6] Verified NO-CODE Community Fixes across {len(bdd.ALL_MAKES)} makes ===", flush=True)
     for make in bdd.ALL_MAKES:
+        if max_total and len(deep_out) >= max_total and len(fast_out) >= max_total:
+            break
         dbp = os.path.join(KB_DIR, f"{make}.db")
         if not os.path.isfile(dbp):
             continue
@@ -445,7 +523,7 @@ def build_nocode_pack(teacher, rng, per_make=7):
 def build_stackexchange_pack(teacher, rng, target_d=120, target_f=150):
     out_d_p = os.path.join(DATA_DIR, "sft_se_deep.jsonl")
     out_f_p = os.path.join(DATA_DIR, "sft_se_fast.jsonl")
-    if os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= 60:
+    if os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= min(60, target_d):
         print(f"[SKIP] StackExchange pack already built ({out_d_p})", flush=True)
         return load_jsonl(out_d_p), load_jsonl(out_f_p)
 
@@ -514,7 +592,7 @@ def build_stackexchange_pack(teacher, rng, target_d=120, target_f=150):
 
 def build_debate_wildcard_handoff_pack(teacher, rng, v1_deep, target_debate=120, target_wild=120, target_steps=100, target_handoff=50):
     out_p = os.path.join(DATA_DIR, "sft_modes_deep.jsonl")
-    if os.path.isfile(out_p) and len(load_jsonl(out_p)) >= 200:
+    if os.path.isfile(out_p) and len(load_jsonl(out_p)) >= min(200, max(1, target_debate + target_wild)):
         print(f"[SKIP] Debate/Wildcard/Steps/Handoff pack already built ({out_p})", flush=True)
         return load_jsonl(out_p)
 
@@ -633,7 +711,7 @@ def build_debate_wildcard_handoff_pack(teacher, rng, v1_deep, target_debate=120,
 
 def build_sop_pack(teacher, rng, target_sop=90):
     out_p = os.path.join(DATA_DIR, "sft_sop_deep.jsonl")
-    if os.path.isfile(out_p) and len(load_jsonl(out_p)) >= 50:
+    if os.path.isfile(out_p) and len(load_jsonl(out_p)) >= min(50, target_sop):
         print(f"[SKIP] SOP pack already built ({out_p})", flush=True)
         return load_jsonl(out_p)
 
@@ -766,7 +844,7 @@ CURVEBALL_PIVOTS = [
 
 def build_field_curveballs_pack(teacher, rng, v1_fast, target_q=50, target_pivots=35):
     out_p = os.path.join(DATA_DIR, "sft_field_fast.jsonl")
-    if os.path.isfile(out_p) and len(load_jsonl(out_p)) >= 60:
+    if os.path.isfile(out_p) and len(load_jsonl(out_p)) >= min(60, max(1, target_q + target_pivots)):
         print(f"[SKIP] Field curveballs pack already built ({out_p})", flush=True)
         return load_jsonl(out_p)
 
@@ -1005,10 +1083,10 @@ TESTDRIVE_CHAT_QS = [
 ]
 
 
-def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48, target_debate=24):
+def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48, target_debate=24, max_combos=0):
     out_d_p = os.path.join(DATA_DIR, "sft_testdrive_v2_deep.jsonl")
     out_f_p = os.path.join(DATA_DIR, "sft_testdrive_v2_fast.jsonl")
-    if os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= 40:
+    if os.path.isfile(out_d_p) and len(load_jsonl(out_d_p)) >= min(40, target_deep):
         print(f"[SKIP] Test-drive telemetry pack already built ({out_d_p})", flush=True)
         return load_jsonl(out_d_p), load_jsonl(out_f_p)
 
@@ -1017,6 +1095,16 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
     print(f"\n=== [5c/6] Building Test-Drive Live Telemetry Time-Series Pack (12 patterns x multi-make) ===", flush=True)
     combos = [(pat, veh) for pat in TESTDRIVE_PATTERNS for veh in TESTDRIVE_VEHICLES]
     rng.shuffle(combos)
+    if max_combos:
+        combos = combos[:max_combos]
+    td_sys_deep = (
+        P.DEEP_SYSTEM
+        + "\n[FORMATTING & NUMBER RULE: Use exact plain-text headers without markdown '#' or '**' (use 'IDEA: ...', 'FOR:', 'AGAINST:', 'COST:', 'WHAT SETTLES IT:' or 'SUMMARY:', '=== ISSUE 1: ... ==='). Quote numbers and 'X to Y' ranges verbatim from CASE/TEST DRIVE LOG without converting 'X to Y' into 'X-Y'.]"
+    )
+    td_sys_fast = (
+        P.FAST_SYSTEM
+        + " Keep under 190 words total; quote numbers and 'X to Y' ranges verbatim without converting 'X to Y' into 'X-Y'."
+    )
 
     for idx, ((pname, dtcs, syms, samples, physics_note), (make, veh)) in enumerate(combos, 1):
         if n_v >= target_deep and len(fast_out) >= target_fast and n_deb >= target_debate:
@@ -1053,8 +1141,8 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
 
         if n_v < target_deep:
             p_d = P.verdict_pass1_prompt("", case_text, full_ctx, most=3, flagged=False, gate=False)
-            ans_d = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_d}], temperature=0.2, num_predict=920, num_ctx=4096)
-            ok_d, _ = bdd.validate_verdict(ans_d, p_d, case_dict, expect_stop=False)
+            ans_d = bdd.ollama_chat(teacher, td_sys_deep, [{"role": "user", "content": p_d}], temperature=0.2, num_predict=920, num_ctx=4096)
+            ok_d, why_d = bdd.validate_verdict(ans_d, p_d, case_dict, expect_stop=False)
             if ok_d:
                 deep_out.append({
                     "source": "testdrive_verdict", "pattern": pname, "make": make,
@@ -1063,11 +1151,13 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
                 n_v += 1
                 if len(deep_out) % 10 == 0:
                     write_jsonl(out_d_p, deep_out)
+            elif idx <= 5 or idx % 10 == 0:
+                print(f"  [TD verdict skip] {pname}/{make}: {why_d}", flush=True)
 
         if len(fast_out) < target_fast:
             p_f = P.chat_prompt(case_text, full_ctx, rng.choice(TESTDRIVE_CHAT_QS))
-            ans_f = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_f}], temperature=0.25, num_predict=360, num_ctx=4096)
-            ok_f, _ = validate_chat_v2(ans_f, p_f)
+            ans_f = bdd.ollama_chat(teacher, td_sys_fast, [{"role": "user", "content": p_f}], temperature=0.25, num_predict=360, num_ctx=4096)
+            ok_f, why_f = validate_chat_v2(ans_f, p_f)
             if ok_f:
                 fast_out.append({
                     "source": "testdrive_fast", "pattern": pname, "make": make,
@@ -1075,11 +1165,13 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
                 })
                 if len(fast_out) % 10 == 0:
                     write_jsonl(out_f_p, fast_out)
+            elif idx <= 5 or idx % 10 == 0:
+                print(f"  [TD fast skip] {pname}/{make}: {why_f}", flush=True)
 
         if n_deb < target_debate and pname in ("vacuum_leak", "weak_fuel_pump", "skewed_maf", "radiator_fan_failure", "overheat_under_load", "plugged_catalyst"):
             p_deb = P.debate_prompt(case_text, full_ctx, "Weigh the competing causes based on how the test-drive telemetry shifted across idle, cruise, and high load.", asked=True)
-            ans_deb = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_deb}], temperature=0.25, num_predict=920, num_ctx=4096)
-            ok_deb, _ = validate_debate(ans_deb, p_deb)
+            ans_deb = bdd.ollama_chat(teacher, td_sys_deep, [{"role": "user", "content": p_deb}], temperature=0.25, num_predict=920, num_ctx=4096)
+            ok_deb, why_deb = validate_debate(ans_deb, p_deb)
             if ok_deb:
                 deep_out.append({
                     "source": "testdrive_debate", "pattern": pname, "make": make,
@@ -1088,6 +1180,8 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
                 n_deb += 1
                 if len(deep_out) % 10 == 0:
                     write_jsonl(out_d_p, deep_out)
+            elif idx <= 5 or idx % 10 == 0:
+                print(f"  [TD debate skip] {pname}/{make}: {why_deb}", flush=True)
 
         if idx % 20 == 0:
             print(f"  [TEST-DRIVE {idx}/{len(combos)}] verdict={n_v}/{target_deep} fast={len(fast_out)}/{target_fast} debate={n_deb}/{target_debate}", flush=True)
@@ -1097,31 +1191,188 @@ def build_testdrive_telemetry_pack(teacher, rng, target_deep=60, target_fast=48,
     return deep_out, fast_out
 
 
+def _owner_tests_text(db_path, model, year, codes, syms, cap=800):
+    try:
+        c = community_ref.community(db_path, code=codes[0] if codes else None, text=syms, model=model, year=year, embed=None, top=4)
+    except Exception:
+        return ""
+    lines = ["[OWNER TESTS: what owners did to find the fault; each line says whose car and gives its link]"]
+    for t in c.get("tests", []):
+        if t.get("test") and t.get("url"):
+            lines.append(f"- {t['test']}" + (f" (tool: {t['tool']})" if t.get("tool") else "")
+                         + (f" -> {t['result']}" if t.get("result") else "")
+                         + f" [{t['status'] or 'mentioned'}; {t['car_match']}] {t['url']}")
+    for v in c.get("videos", [])[:2]:
+        lines.append(f"- video: {v['title']} ({v['channel']}; {v['car_match']}): {v['fix']} {v['url']}")
+    out, used = [], 0
+    for ln in lines:
+        if used + len(ln) + 1 > cap:
+            break
+        out.append(ln)
+        used += len(ln) + 1
+    return "\n".join(out) if len(out) > 1 else ""
+
+
+def build_workflow_pack(teacher, rng, target_sus=140, target_rerank=70, target_brief=90, target_cust=70, holdout_terms=None, max_cases=0):
+    out_d_p = os.path.join(DATA_DIR, "sft_workflow_deep.jsonl")
+    out_f_p = os.path.join(DATA_DIR, "sft_workflow_fast.jsonl")
+    if os.path.isfile(out_d_p) and os.path.isfile(out_f_p) and len(load_jsonl(out_d_p)) >= min(40, target_sus):
+        print(f"[SKIP] Workflow pack already built ({out_d_p})", flush=True)
+        return load_jsonl(out_d_p), load_jsonl(out_f_p)
+
+    deep_out, fast_out = [], []
+    n_sus = n_rr = n_br = n_cu = 0
+    cases = bdd.sample_raw_cases(rng, per_make_target=8 if target_sus > 10 else 2, holdout_terms=holdout_terms or [])
+    rng.shuffle(cases)
+    if max_cases:
+        cases = cases[:max_cases]
+    print(f"\n=== [5d/6] Building Workflow Modes (suspects_deck_4k={target_sus}, rerank={target_rerank}, brief={target_brief}, customer={target_cust}; pool={len(cases)}) ===", flush=True)
+
+    for idx, c in enumerate(cases, 1):
+        if n_sus >= target_sus and n_rr >= target_rerank and n_br >= target_brief and n_cu >= target_cust:
+            break
+        make_slug = c["make_slug"]
+        mod_clean = re.sub(rf"^{c['year']}\s+", "", (c["model"] or "").strip())
+        veh = f"{c['year']} {c['make']} {mod_clean}" + (f" {c['engine']}" if c.get("engine") else "")
+        if is_holdout(make_slug, veh):
+            continue
+        dbp = os.path.join(KB_DIR, f"{make_slug}.db")
+        if not os.path.isfile(dbp):
+            continue
+        telem = rng.choice(bdd.TELEM_SCENARIOS)[1] if rng.random() < 0.6 else ""
+        ruled = c.get("ruled_out") or ""
+        case_no_wide = bdd.build_case_text(veh, c["codes"], telem, c["symptoms"], ruled_out=ruled)
+        tid = c.get("thread_id") or c.get("tid")
+        excl = ((dbp, tid),) if tid else ()
+        wide = CM.block(
+            KB_DIR, c["codes"], "" if c["codes"] else c["symptoms"], embed=None,
+            car_model=mod_clean, car_year=c["year"], exclude_threads=excl,
+            cap=1400, own_db=dbp, live=telem, tests=True, compact=True,
+        )
+        case_full = f"{case_no_wide}\n{wide}" if wide else case_no_wide
+        kb_ctx = safe_kb_ctx(make_slug, f"{c['year']} {mod_clean}", c["codes"], c["symptoms"])
+        ot_txt = _owner_tests_text(dbp, mod_clean, c["year"], c["codes"], c["symptoms"], cap=700)
+        ctx = W.neutral_headers("\n\n".join(x for x in (kb_ctx[:1800], ot_txt) if x))
+        if not ctx and not wide:
+            continue
+
+        if n_br < target_brief and wide:
+            p_br = W.brief_prompt(case_no_wide, wide)
+            ans_br = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_br}], temperature=0.3, num_predict=360, num_ctx=4096)
+            if validate_brief(ans_br, p_br)[0]:
+                fast_out.append({
+                    "source": "field_brief", "make": make_slug,
+                    "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_br}, {"role": "assistant", "content": ans_br.strip()}],
+                })
+                n_br += 1
+
+        if n_sus < target_sus or n_rr < target_rerank or n_cu < target_cust:
+            p_sus, refs_sus = W.suspects_prompt("", case_full, ctx, most=3)
+            if len(p_sus) > 10500:
+                continue
+            ans_s = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_sus}], temperature=0.05, num_predict=1250, num_ctx=4096)
+            ok_s, _ = validate_suspects(ans_s, p_sus, refs_sus, max_words=760)
+            if ok_s and len(p_sus) + len(ans_s) <= 13500:
+                if n_sus < target_sus:
+                    deep_out.append({
+                        "source": "suspects_deck_4k", "make": make_slug,
+                        "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_sus}, {"role": "assistant", "content": ans_s.strip()}],
+                    })
+                    n_sus += 1
+                parsed_s = W.parse_suspects(ans_s)
+                if n_rr < target_rerank and len(parsed_s) >= 2:
+                    use_none_of = (len(parsed_s) >= 3 and rng.random() < 0.35)
+                    ro_items = parsed_s[:2] if use_none_of else parsed_s[:1]
+                    ro_names = [x["name"] for x in ro_items]
+                    meas = rng.choice([
+                        "tested within factory spec; normal under load",
+                        "swapped/inspected good; fault stayed unchanged",
+                        "voltage drop and circuit continuity verified good",
+                    ])
+                    res_list = [dict(x, state="ruled out", result=meas) for x in ro_items]
+                    if not use_none_of and len(parsed_s) >= 2 and rng.random() < 0.5:
+                        res_list.append(dict(parsed_s[1], state="not tested", result="abnormal reading noticed on live scan"))
+                    res_txt = W.results_text(res_list)
+                    p_rr, refs_rr = W.suspects_prompt("", case_full, ctx, most=3, results=res_txt, none_of=use_none_of)
+                    if len(p_rr) <= 11000:
+                        ans_rr = bdd.ollama_chat(teacher, P.DEEP_SYSTEM, [{"role": "user", "content": p_rr}], temperature=0.05, num_predict=1250, num_ctx=4096)
+                        if validate_suspects(ans_rr, p_rr, refs_rr, expect_ruled_out=ro_names, max_words=760)[0] and len(p_rr) + len(ans_rr) <= 13800:
+                            deep_out.append({
+                                "source": "suspects_rerank", "make": make_slug,
+                                "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_rr}, {"role": "assistant", "content": ans_rr.strip()}],
+                            })
+                            n_rr += 1
+                if n_cu < target_cust and parsed_s:
+                    pick = [dict(x, result="verified faulty during shop diagnostic check") for x in parsed_s[:rng.choice((1, 2))]]
+                    p_cu = W.customer_prompt(veh, pick)
+                    ans_cu = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_cu}], temperature=0.25, num_predict=360, num_ctx=4096)
+                    if validate_customer(ans_cu, p_cu)[0]:
+                        fast_out.append({
+                            "source": "customer_summary", "make": make_slug,
+                            "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_cu}, {"role": "assistant", "content": ans_cu.strip()}],
+                        })
+                        n_cu += 1
+
+        if idx % 10 == 0:
+            write_jsonl(out_d_p, deep_out)
+            write_jsonl(out_f_p, fast_out)
+            print(f"  [WORKFLOW {idx}/{len(cases)}] sus={n_sus}/{target_sus} rerank={n_rr}/{target_rerank} brief={n_br}/{target_brief} cust={n_cu}/{target_cust}", flush=True)
+
+    write_jsonl(out_d_p, deep_out)
+    write_jsonl(out_f_p, fast_out)
+    return deep_out, fast_out
+
+
 def main():
+    global DATA_DIR
     ap = argparse.ArgumentParser()
     ap.add_argument("--teacher", default="qwen3.6:35b-a3b-q4_K_M")
-    ap.add_argument("--heavy-teacher", default="qwen3.6:35b-a3b-q4_K_M", help="Teacher for Debate & Wildcard (can use qwen3-next:80b-a3b-instruct-q4_K_M)")
+    ap.add_argument("--heavy-teacher", default="", help="Teacher for Debate & Wildcard (defaults to --teacher)")
+    ap.add_argument("--teacher-api", choices=("ollama", "openai"), default="ollama")
+    ap.add_argument("--teacher-url", default="")
+    ap.add_argument("--teacher-think-budget", type=int, default=0)
+    ap.add_argument("--data-dir", default=DEFAULT_DATA_DIR)
     ap.add_argument("--per-make", type=int, default=7)
     ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2005 honda civic')")
     ap.add_argument("--seed", type=int, default=20261202)
+    ap.add_argument("--smoke", action="store_true", help="Run tiny 2-row verification build across all packs")
     a = ap.parse_args()
     HOLDOUT_TERMS[:] = [t.lower() for t in a.holdout.split() if t.strip()]
 
+    DATA_DIR = os.path.abspath(a.data_dir)
+    os.makedirs(DATA_DIR, exist_ok=True)
+    heavy_teacher = a.heavy_teacher or a.teacher
+    bdd.configure_teacher(api=a.teacher_api, url=a.teacher_url or None, think_budget=a.teacher_think_budget)
+
     t0 = time.time()
     rng = random.Random(a.seed)
-    v1_deep = load_jsonl(os.path.join(DATA_DIR, "sft_deep.jsonl"))
-    v1_fast = load_jsonl(os.path.join(DATA_DIR, "sft_fast.jsonl"))
+    d_p = os.path.join(DATA_DIR, "sft_deep.jsonl")
+    f_p = os.path.join(DATA_DIR, "sft_fast.jsonl")
+    v1_deep = load_jsonl(d_p if os.path.isfile(d_p) else os.path.join(DEFAULT_DATA_DIR, "sft_deep.jsonl"))
+    v1_fast = load_jsonl(f_p if os.path.isfile(f_p) else os.path.join(DEFAULT_DATA_DIR, "sft_fast.jsonl"))
+    if a.smoke:
+        v1_deep = v1_deep[:25]
+        v1_fast = v1_fast[:25]
+        yt_d, yt_f = build_youtube_pack(a.teacher, rng, limit=2)
+        nc_d, nc_f = build_nocode_pack(a.teacher, rng, per_make=1, max_total=2)
+        se_d, se_f = build_stackexchange_pack(a.teacher, rng, target_d=2, target_f=2)
+        modes_d = build_debate_wildcard_handoff_pack(heavy_teacher, rng, v1_deep, target_debate=1, target_wild=1, target_steps=1, target_handoff=1)
+        sop_d = build_sop_pack(a.teacher, rng, target_sop=2)
+        field_f = build_field_curveballs_pack(a.teacher, rng, v1_fast, target_q=2, target_pivots=2)
+        td_d, td_f = build_testdrive_telemetry_pack(a.teacher, rng, target_deep=2, target_fast=2, target_debate=1, max_combos=12)
+        wf_d, wf_f = build_workflow_pack(a.teacher, rng, target_sus=2, target_rerank=2, target_brief=2, target_cust=2, holdout_terms=HOLDOUT_TERMS, max_cases=12)
+    else:
+        yt_d, yt_f = build_youtube_pack(a.teacher, rng)
+        nc_d, nc_f = build_nocode_pack(a.teacher, rng, per_make=a.per_make)
+        se_d, se_f = build_stackexchange_pack(a.teacher, rng)
+        modes_d = build_debate_wildcard_handoff_pack(heavy_teacher, rng, v1_deep)
+        sop_d = build_sop_pack(a.teacher, rng)
+        field_f = build_field_curveballs_pack(a.teacher, rng, v1_fast)
+        td_d, td_f = build_testdrive_telemetry_pack(a.teacher, rng)
+        wf_d, wf_f = build_workflow_pack(a.teacher, rng, holdout_terms=HOLDOUT_TERMS)
 
-    yt_d, yt_f = build_youtube_pack(a.teacher, rng)
-    nc_d, nc_f = build_nocode_pack(a.teacher, rng, per_make=a.per_make)
-    se_d, se_f = build_stackexchange_pack(a.teacher, rng)
-    modes_d = build_debate_wildcard_handoff_pack(a.heavy_teacher, rng, v1_deep)
-    sop_d = build_sop_pack(a.teacher, rng)
-    field_f = build_field_curveballs_pack(a.teacher, rng, v1_fast)
-    td_d, td_f = build_testdrive_telemetry_pack(a.teacher, rng)
-
-    deep_v2 = reformat_v1_deep(v1_deep) + yt_d + nc_d + se_d + modes_d + sop_d + td_d
-    fast_v2 = reformat_v1_fast(v1_fast) + yt_f + nc_f + se_f + field_f + td_f
+    deep_v2 = reformat_v1_deep(v1_deep) + yt_d + nc_d + se_d + modes_d + sop_d + td_d + wf_d
+    fast_v2 = reformat_v1_fast(v1_fast) + yt_f + nc_f + se_f + field_f + td_f + wf_f
     write_jsonl(os.path.join(DATA_DIR, "sft_deep_v2.jsonl"), deep_v2)
     write_jsonl(os.path.join(DATA_DIR, "sft_fast_v2.jsonl"), fast_v2)
 
@@ -1156,10 +1407,11 @@ def main():
     for lst in by_bucket.values():
         rng.shuffle(lst)
     calib_512 = []
+    cal_target = min(64, sum(len(v) for v in by_bucket.values())) if a.smoke else 512
     keys = sorted(by_bucket)
-    while len(calib_512) < 512 and any(by_bucket[k] for k in keys):
+    while len(calib_512) < cal_target and any(by_bucket[k] for k in keys):
         for k in keys:
-            if by_bucket[k] and len(calib_512) < 512:
+            if by_bucket[k] and len(calib_512) < cal_target:
                 calib_512.append(by_bucket[k].pop())
     with open(os.path.join(DATA_DIR, "calibration_prompts_v2.json"), "w", encoding="utf-8") as cf:
         json.dump(calib_512, cf, ensure_ascii=False, indent=1)
@@ -1173,6 +1425,7 @@ def main():
         f"  SOP           : {len(sop_d)}\n"
         f"  Field /q+piv  : {len(field_f)}\n"
         f"  Test-Drive TD : deep={len(td_d)}, fast={len(td_f)}\n"
+        f"  Workflow 4-md : deep={len(wf_d)}, fast={len(wf_f)}\n"
         f"  sft_deep_v2   : {len(deep_v2)} rows\n"
         f"  sft_fast_v2   : {len(fast_v2)} rows\n"
         f"  calib_v2      : {len(calib_512)} RKLLM grq calibration cases",

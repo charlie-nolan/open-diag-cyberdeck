@@ -99,6 +99,17 @@ class CrossMake(unittest.TestCase):
         self.assertIn("https://example.org/alpha.db/1", text)
         self.assertEqual(X.block(self.dir, ["P0999"], own_db=own), "")
 
+    def test_owner_tests_and_compact(self):
+        c = sqlite3.connect(os.path.join(self.dir, "alpha.db"))
+        c.execute("CREATE TABLE comm_test (thread_id INTEGER, test TEXT, tool TEXT, result TEXT, status TEXT, score INTEGER)")
+        c.execute("INSERT INTO comm_test VALUES (1, 'spray intake runner', 'carb cleaner', 'rpm jumps', 'ran', 10)")
+        c.commit()
+        c.close()
+        text = X.block(self.dir, [f"P030{CYL[1]}"], own_db=os.path.join(self.dir, "beta.db"), tests=True, compact=True)
+        self.assertIn("[ACROSS ALL CARS: background only.", text)
+        self.assertIn("test an owner ran: spray intake runner (tool: carb cleaner) -> rpm jumps", text)
+        self.assertIn("confirmed by the owner afterwards", text)
+
 
 class HomeLlamaCpp(unittest.TestCase):
     def test_thinking_deep_strips_thinking_and_uses_card_sampling(self):
@@ -110,19 +121,29 @@ class HomeLlamaCpp(unittest.TestCase):
         seen = {}
 
         def fake(self, prompt, on_token, keep_history=False, max_new_tokens=None, temperature=None):
-            seen.update(n=max_new_tokens, t=temperature, opts=dict(self.options), think=self.think)
+            seen.update(n=max_new_tokens, t=temperature, opts=dict(self.options),
+                        extra=dict(getattr(self, "template_extra", {})), think=self.think)
             return "<think>\nworking\n</think>\n\nANSWER"
         orig = llm_backend.OpenAICompatModel.generate
         llm_backend.OpenAICompatModel.generate = fake
         try:
             m = M.ThinkingDeepModel("x", url="http://127.0.0.1:9/v1", key_env="", enable_thinking=True,
-                                    template_kwargs=True)
+                                    template_kwargs=True, effort="low", think_budget=1536)
             out = m.generate("p" * 3200, lambda t: None, max_new_tokens=2200, temperature=0.0)
+            M.ThinkingDeepModel.NEXT_CALL = {"effort": "medium", "think_budget": 1024}
+            out2 = m.generate("p" * 3200, lambda t: None, max_new_tokens=2200, temperature=0.0)
+            after_opts = dict(m.options)
+            after_extra = dict(getattr(m, "template_extra", {}))
         finally:
             llm_backend.OpenAICompatModel.generate = orig
         self.assertEqual(out, "ANSWER")
+        self.assertEqual(out2, "ANSWER")
         self.assertEqual(seen["t"], 1.0)
         self.assertEqual(seen["opts"]["top_p"], 0.95)
+        self.assertEqual(seen["opts"]["reasoning_budget_tokens"], 1024)
+        self.assertEqual(seen["extra"]["reasoning_effort"], "medium")
+        self.assertNotIn("reasoning_budget_tokens", after_opts)
+        self.assertEqual(after_extra, {})
         self.assertTrue(seen["think"])
         self.assertLessEqual(seen["n"], m.CTX)
         self.assertGreater(seen["n"], 2200)
