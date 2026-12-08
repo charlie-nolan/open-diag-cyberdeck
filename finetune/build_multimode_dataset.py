@@ -193,7 +193,7 @@ def _same_cause(a, b):
     return bool(wa and wb and len(wa & wb) >= max(2, int(round(min(len(wa), len(wb)) * 0.75))))
 
 
-def validate_suspects(answer, prompt, refs=None, expect_ruled_out=(), max_words=820, skip_dtc_cov=False):
+def validate_suspects(answer, prompt, refs=None, expect_ruled_out=(), max_words=960, skip_dtc_cov=False):
     text = (answer or "").strip()
     if not text or len(text) < 120:
         return False, "empty"
@@ -605,7 +605,7 @@ _SUSPECTS_TEACHER_SYS = (
     "from CASE; ensure active DTCs in CASE are covered across the suspects), EVIDENCE:, AGAINST:, TESTS:, REPAIR:, "
     "PARTS:. Every EVIDENCE and TESTS line MUST end with an exact tag from the prompt ([M1], [O1], [W1], [C1], "
     "(case: ...), or (general practice, not in manual)). No markdown '#', no '**', no percentage odds. "
-    "Keep total output strictly under 650 words (1-2 concise sentences per field; max 2-3 short lines under EVIDENCE and TESTS). "
+    "Keep total output strictly under 780 words (1-2 concise sentences per field; max 2-3 short lines under EVIDENCE and TESTS). "
     "Always use exact '=== SUSPECT N: <cause> ===' headers with all 5 required fields WHY:, EXPLAINS:, EVIDENCE:, TESTS:, REPAIR:. "
     "Write RPM as 'RPM 750' matching CASE/TEST DRIVE LOG (never '750 rpm') and quote numbers and 'X to Y' ranges verbatim without converting 'X to Y' into 'X-Y'.]"
 )
@@ -1513,8 +1513,8 @@ def build_testdrive_telemetry_pack(teacher, rng, target_suspects=60, target_deep
             td_sus_ctx = W.neutral_headers("\n\n".join(x for x in (kb_ctx, td_ot) if x))
             p_ts, refs_ts = W.suspects_prompt("", case_text, td_sus_ctx, most=3)
             if len(p_ts) <= 10500:
-                ans_ts = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_ts}], temperature=0.05, num_predict=1450, num_ctx=4096)
-                ok_ts, why_ts = validate_suspects(ans_ts, p_ts, refs_ts, max_words=820)
+                ans_ts = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_ts}], temperature=0.05, num_predict=1550, num_ctx=4096)
+                ok_ts, why_ts = validate_suspects(ans_ts, p_ts, refs_ts, max_words=960)
                 if ok_ts and len(p_ts) + len(ans_ts) <= 13500:
                     deep_out.append({
                         "source": "testdrive_suspects", "pattern": pname, "make": make,
@@ -1619,6 +1619,13 @@ def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_
     n_br = sum(1 for r in fast_out if r.get("source") == "field_brief")
     n_cu = sum(1 for r in fast_out if r.get("source") == "customer_summary")
     n_dc = sum(1 for r in deep_out if r.get("source") == "suspects_deck_4k" and r.get("data_check"))
+    seen_wf = set()
+    for r in deep_out:
+        if r.get("source") == "suspects_deck_4k":
+            u_txt = (r.get("messages") or [{}])[1].get("content", "")
+            mv = re.search(r"(?im)^Vehicle\s*:\s*(.+)$", u_txt)
+            ms = re.search(r"(?im)^Symptoms\s*:\s*(.+)$", u_txt)
+            seen_wf.add((r.get("make") or "", (mv.group(1) if mv else "").strip(), (ms.group(1) if ms else "").strip()[:80]))
     if n_sus >= target_sus and n_rr >= target_rerank and n_br >= target_brief and n_cu >= target_cust:
         print(f"[SKIP] Workflow pack already built ({out_d_p})", flush=True)
         return deep_out, fast_out
@@ -1641,6 +1648,9 @@ def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_
         make_slug = c["make_slug"]
         mod_clean = re.sub(rf"^{c['year']}\s+", "", (c["model"] or "").strip())
         veh = f"{c['year']} {c['make']} {mod_clean}" + (f" {c['engine']}" if c.get("engine") else "")
+        wf_key = (make_slug, veh.strip(), (c.get("symptoms") or "").strip()[:80])
+        if wf_key in seen_wf:
+            continue
         if is_holdout(make_slug, veh):
             continue
         dbp = os.path.join(KB_DIR, f"{make_slug}.db")
@@ -1701,14 +1711,15 @@ def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_
             p_sus, refs_sus = W.suspects_prompt(top, case_full, ctx, most=3)
             if len(p_sus) > 10500:
                 continue
-            ans_s = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_sus}], temperature=0.05, num_predict=1450, num_ctx=4096)
-            ok_s, _ = validate_suspects(ans_s, p_sus, refs_sus, max_words=820, skip_dtc_cov=bool(dc))
+            ans_s = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_sus}], temperature=0.05, num_predict=1550, num_ctx=4096)
+            ok_s, _ = validate_suspects(ans_s, p_sus, refs_sus, max_words=960, skip_dtc_cov=bool(dc))
             if ok_s and len(p_sus) + len(ans_s) <= 13500:
                 if n_sus < target_sus:
                     deep_out.append({
                         "source": "suspects_deck_4k", "make": make_slug, "data_check": bool(dc),
                         "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_sus}, {"role": "assistant", "content": ans_s.strip()}],
                     })
+                    seen_wf.add(wf_key)
                     n_sus += 1
                     if dc:
                         n_dc += 1
@@ -1744,8 +1755,8 @@ def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_
                     res_txt = W.results_text(res_list)
                     p_rr, refs_rr = W.suspects_prompt("", case_full, ctx, most=3, results=res_txt, none_of=use_none_of)
                     if len(p_rr) <= 11000:
-                        ans_rr = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_rr}], temperature=0.05, num_predict=1450, num_ctx=4096)
-                        if validate_suspects(ans_rr, p_rr, refs_rr, expect_ruled_out=ro_names, max_words=820)[0] and len(p_rr) + len(ans_rr) <= 13800:
+                        ans_rr = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_rr}], temperature=0.05, num_predict=1550, num_ctx=4096)
+                        if validate_suspects(ans_rr, p_rr, refs_rr, expect_ruled_out=ro_names, max_words=960)[0] and len(p_rr) + len(ans_rr) <= 13800:
                             deep_out.append({
                                 "source": "suspects_rerank", "make": make_slug,
                                 "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_rr}, {"role": "assistant", "content": ans_rr.strip()}],

@@ -57,7 +57,7 @@ The redesigned 8-screen GUI centers on **Screen 4 (`SUSPECTS`)**, while legacy o
 In `colab/cyberdeck_colab_multistage_finetune.ipynb`:
 - **`MIX_V1_DPO_PAIRS = False`** by default so stale v1 pairs are not blended into fresh v2 rollouts.
 - **No prompt truncation:** Prompts are checked against `MAX_LEN` (4096) with `p_len + 256 <= MAX_LEN` instead of truncating the front/back of long prompts.
-- **Stratified 180-probe allocation:** Reserves explicit quotas where small models struggle most (`40` `suspects_deck_4k`, `25` `suspects_rerank`, `15` `testdrive_suspects`, `15` `brainstorm_sim_fast`, `10` `brainstorm_multiturn_fast`, `18` debate, `18` wildcard, `14` short UI helpers, `25` remaining packs) with `max_new_tokens` capped at `1100` for Suspects (`550` otherwise).
+- **Stratified 180-probe allocation:** Reserves explicit quotas where small models struggle most (`40` `suspects_deck_4k`, `25` `suspects_rerank`, `15` `testdrive_suspects`, `15` `brainstorm_sim_fast`, `10` `brainstorm_multiturn_fast`, `18` debate, `18` wildcard, `14` short UI helpers, `25` remaining packs) with `max_new_tokens` capped at `1250` for Suspects (`550` otherwise).
 - **Live rollout gates (`rollout_failed`):** Enforces `EXPLAINS:` presence and active-DTC coverage (`workflow._explains`), ruled-out non-repeat across `ALREADY TESTED`, source tag validity, `faithfulness.check`, `wildcard_check.check`, `intake_summary` headers, and `common_issues` faithfulness.
 
 ---
