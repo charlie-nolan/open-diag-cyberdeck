@@ -485,10 +485,44 @@ with its community layer and holds roughly 160,000 manual sections, 6,500 torque
 | `kb/sources/` | Source loaders: NHTSA flat files + RomRaider (`diag_db.py`), Reddit (`reddit_scrape.py`, `pushshift_load.py`), CHARM LMDB reader (`charm_ingest.py`) |
 | `finetune/`, `colab/` | Optional deck-model fine-tuning: dataset parity builders, SFT + DPO scripts, RKLLM export and Colab notebooks ([finetune/README.md](finetune/README.md), [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md)) |
 | `sim/` | Offline simulators & model evaluation harnesses: 52-make fleet simulator (`fleet_sim.py`), offscreen Qt app harness & blind grader (`run_sim.py`, `blind_grade.py`), UI scenario loader (`scenario.py`), and `diagent/` manual-led test harness ([sim/README.md](sim/README.md)) |
-| `docs/SINGLE_CAR_LAPTOP.md` | One car on any laptop: build one car's DB (`tools/build_car_db.sh`), pick a model backend, plug in a cable |
-| `docs/CAR_LINK_AND_SIMULATORS.md` | The OBD and Subaru SSM scripts, the simulated cars they are tested against, and why each one exists |
-| `docs/BUILD_GUIDE.md` | Step-by-step build: hardware, OS, models, databases, first scan |
-| `docs/DESIGN_HISTORY.md` | How the design evolved: origin, timeline, every idea's versions, dead ends, key decisions |
+
+## All documentation
+
+Every README and guide in the repo, in one place.
+
+**Folder READMEs**
+
+| README | What it covers |
+|---|---|
+| [app/README.md](app/README.md) | The Home app: screens, models and their jobs, config, how to run it |
+| [app/ssm/README.md](app/ssm/README.md) | Subaru SSM2 tables from FreeSSM, checked against RomRaider, and what exists online |
+| [kb/README.md](kb/README.md) | The per-make knowledge databases: what's in each one and how it's built |
+| [makes/README.md](makes/README.md) | The generic per-make build pipeline and make profiles |
+| [card_baking/README.md](card_baking/README.md) | Diagnostic cards: one per trouble code, built on the PC from owner-confirmed fixes |
+| [parts_sourcing/README.md](parts_sourcing/README.md) | Part-number QR links and junkyard interchange |
+| [teamdeck/README.md](teamdeck/README.md) | Team mode: the Home app with a team of models as its brain |
+| [finetune/README.md](finetune/README.md) | Fine-tuning the deck models: datasets, training stages, RKLLM export |
+| [sim/README.md](sim/README.md) | Simulators, ECU emulators and model test harnesses |
+| [sim/diagent/README.md](sim/diagent/README.md) | diagent, the manual-led agent kept as a test harness |
+| [docs/adr/README.md](docs/adr/README.md) | Architecture decision records |
+
+**Guides and background (`docs/` and elsewhere)**
+
+| Page | What it covers |
+|---|---|
+| [docs/BUILD_GUIDE.md](docs/BUILD_GUIDE.md) | Step-by-step build: hardware, OS, models, databases, first scan |
+| [docs/SINGLE_CAR_LAPTOP.md](docs/SINGLE_CAR_LAPTOP.md) | One car on any laptop |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the databases, models and live data fit together, in diagrams |
+| [docs/CAR_LINK_AND_SIMULATORS.md](docs/CAR_LINK_AND_SIMULATORS.md) | The OBD and Subaru SSM scripts, the simulated cars they're tested against, and why each exists |
+| [docs/COMMUNITY_DATA.md](docs/COMMUNITY_DATA.md) | Community data: what owners tested, ruled out and fixed, and how it's checked |
+| [docs/TEAM_MODE.md](docs/TEAM_MODE.md) | Team mode: what it is, how to run it, results, and how far each make's database is |
+| [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md) | Why and how the deck models are fine-tuned |
+| [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md) | First fine-tuning results, and why they deserve caution |
+| [docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md) | Why Qwen4 is the PC model |
+| [docs/BUILD_ESTIMATES.md](docs/BUILD_ESTIMATES.md) | Rough time and disk size for a single-car build |
+| [docs/DESIGN_HISTORY.md](docs/DESIGN_HISTORY.md) | How the design evolved: dead ends and key decisions |
+| [app/VIN_DECODING.md](app/VIN_DECODING.md) | How a VIN picks the car and its database |
+| [parts_sourcing/INTEGRATION.md](parts_sourcing/INTEGRATION.md) | How parts sourcing plugs into the app |
 
 ## Quick start (if you already have the hardware and databases)
 
