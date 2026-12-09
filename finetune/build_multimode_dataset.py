@@ -91,6 +91,132 @@ DEBATE_QUESTIONS = [
 
 
 HOLDOUT_TERMS = []
+HOLDOUT_THREADS = set()
+
+VAGUE_FIX_RE = re.compile(
+    r"\b(took (?:it )?to (?:the |a )?shop|mechanic performed repair|dealer fixed|sold (?:the )?car|"
+    r"fixed itself|nothing fixed|still broken|no fix yet|unknown|pending)\b",
+    re.I,
+)
+
+_FIX_GROUP_PATTERNS = {
+    "maf": re.compile(r"\b(?:maf|mass\s*air(?:flow)?|air[-\s]?mass)\b", re.I),
+    "o2": re.compile(r"\b(?:o2|oxygen|a/f|air[/\s]?fuel|af\s+sensor|lambda|heated\s+oxygen)\b", re.I),
+    "cat": re.compile(r"\b(?:catalytic|converter|twc|cats?)\b", re.I),
+    "coil_ign": re.compile(r"\b(?:ignition\s+coils?|coils?|spark\s+plugs?|plug\s+wires?|distributors?|igniters?|ignition\s+modules?|rotor|distributor\s+cap)\b", re.I),
+    "injector": re.compile(r"\b(?:injectors?|fuel\s+delivery|fuel\s+rail|fuel\s+spray)\b", re.I),
+    "fuel_pump": re.compile(r"\b(?:fuel\s+pumps?|fuel\s+pressure|pressure\s+regulators?|fpr|fuel\s+filters?)\b", re.I),
+    "vac_air": re.compile(r"\b(?:vacuum\s+leaks?|unmetered\s+air|induction\s+tract|intake\s+leaks?|charge\s+pipes?|intercoolers?|couplers?|intake\s+boots?|intake\s+hoses?|intake\s+tubes?|boost\s+leaks?|turbo\s+hoses?|hose\s+from\s+(?:the\s+)?turbo|pcv|manifold\s+gaskets?|intake\s+gaskets?)\b", re.I),
+    "evap": re.compile(r"\b(?:evap|purge|vent\s+valves?|vent\s+solenoids?|canisters?|gas\s+caps?|fuel\s+caps?|filler\s+necks?|tank\s+pressure|ftp\s+sensors?|leak\s+detection)\b", re.I),
+    "vvt": re.compile(r"\b(?:vvt|vanos|avcs|vtec|cam\s+phasers?|camshaft\s+adjusters?|oil\s+control\s+valves?|ocv|timing\s+chains?|timing\s+belts?|cam\s+timing)\b", re.I),
+    "ckp_cmp": re.compile(r"\b(?:crankshaft|crank\s+sensors?|ckp|camshaft\s+position|cam\s+sensors?|cmp)\b", re.I),
+    "ect_therm": re.compile(r"\b(?:coolant\s+temp(?:erature)?|ect\s+sensors?|thermostats?|thermo\s+control)\b", re.I),
+    "water_pump": re.compile(r"\b(?:water\s+pumps?|radiators?|cooling\s+fans?)\b", re.I),
+    "iac_tb": re.compile(r"\b(?:iac|idle\s+air|throttle\s+bod(?:y|ies)|tps|throttle\s+position|etc|accelerator\s+pedal|app\s+sensors?)\b", re.I),
+    "egr": re.compile(r"\b(?:egr|exhaust\s+gas\s+recirculation|dpfe)\b", re.I),
+    "abs_wss": re.compile(r"\b(?:abs|asc[-\s]?ecu|vdc|wheel[-\s]?speed|wss|tone\s+rings?|hydraulic\s+units?)\b", re.I),
+    "charge_bat": re.compile(r"\b(?:alternators?|batter(?:y|ies)|starters?|charging\s+system|voltage\s+regulators?|fusible\s+links?|fuses?|asd\s+relays?|main\s+relays?|fuel\s+pump\s+relays?|relays?)\b", re.I),
+    "knock": re.compile(r"\b(?:knock\s+sensors?)\b", re.I),
+    "map_boost": re.compile(r"\b(?:map\s+sensors?|manifold\s+absolute|boost\s+pressure|baro|diverter|wastegate|turbocharger)\b", re.I),
+    "sai": re.compile(r"\b(?:sai|secondary\s+air|air\s+pumps?|combi\s+valves?)\b", re.I),
+    "brake_sw": re.compile(r"\b(?:brake\s+lights?|brake\s+switch(?:es)?|stop\s*lamps?)\b", re.I),
+    "trans": re.compile(r"\b(?:transmissions?|shift\s+solenoids?|torque\s+converters?|tcc|valve\s+bod(?:y|ies)|tcm|neutral\s+safety|range\s+sensors?)\b", re.I),
+}
+
+_FIX_STOP = {
+    "the", "and", "for", "with", "was", "were", "had", "has", "have", "that", "this", "from",
+    "into", "out", "off", "new", "bad", "old", "car", "engine", "issue", "problem", "fixed",
+    "fix", "replaced", "replace", "changed", "change", "cleaned", "clean", "check", "checked",
+    "tested", "found", "after", "before", "also", "just", "one", "two", "only", "very", "all",
+    "not", "but", "its", "they", "them", "when", "then", "now", "got", "put", "back", "down",
+    "over", "more", "most", "some", "been", "being", "sensor", "valve", "switch", "control",
+    "module", "circuit", "system", "part", "parts", "line", "lines", "wire", "wires", "code",
+    "codes", "unit", "assembly", "low", "high", "open", "short", "side", "left", "right",
+    "front", "rear", "bank", "fault", "failed", "failing", "coolant", "air", "fuel", "oil",
+    "intake", "exhaust", "connecting", "disconnected", "reinstalled", "cracked", "loose",
+}
+
+
+def _norm_make_slug(make):
+    return re.sub(r"[^a-z0-9]+", "_", (make or "").strip().lower()).strip("_")
+
+
+def load_holdout_threads(path):
+    """Load held-out (make_slug, thread_id) pairs from JSON so eval threads stay excluded."""
+    out = set()
+    if not path or not os.path.isfile(path):
+        return out
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return out
+    items = data.get("threads", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+    for item in items:
+        if isinstance(item, str):
+            m = re.match(r"^(.+)_(\d+)$", item.strip())
+            if m:
+                out.add((_norm_make_slug(m.group(1)), int(m.group(2))))
+        elif isinstance(item, dict):
+            mk = _norm_make_slug(item.get("make") or item.get("make_slug") or "")
+            tid = item.get("thread_id") if item.get("thread_id") is not None else item.get("tid")
+            if (not mk or tid is None) and isinstance(item.get("id"), str):
+                m = re.match(r"^(.+)_(\d+)$", item["id"].strip())
+                if m:
+                    mk = mk or _norm_make_slug(m.group(1))
+                    if tid is None:
+                        tid = int(m.group(2))
+            if mk and tid is not None:
+                out.add((mk, int(tid)))
+    return out
+
+
+def _holdout_excl(dbp=None, tid=None):
+    out = [(dbp, int(tid))] if (dbp and tid is not None) else []
+    for hmk, htid in sorted(HOLDOUT_THREADS):
+        out.append((os.path.join(KB_DIR, f"{hmk}.db"), htid))
+    return tuple(dict.fromkeys(out))
+
+
+def _fix_groups(text):
+    t = text or ""
+    return {k for k, pat in _FIX_GROUP_PATTERNS.items() if pat.search(t)}
+
+
+def _fix_tokens(text):
+    return {w for w in re.findall(r"[a-z0-9]{3,}", (text or "").lower()) if w not in _FIX_STOP}
+
+
+def is_specific_fix(comp, fix):
+    """Return True when (comp, fix) names an actionable automotive fix rather than a vague placeholder."""
+    c_s = (comp or "").strip()
+    f_s = (fix or "").strip()
+    if not c_s and len(f_s) < 6:
+        return False
+    if VAGUE_FIX_RE.search(f_s) and not _fix_tokens(c_s):
+        return False
+    blob = f"{c_s} {f_s}".strip()
+    return bool(_fix_groups(blob) or _fix_tokens(blob))
+
+
+def gt_fix_hit(parsed, gt_comp, gt_fix):
+    """Return True when any top-3 suspect matches the verified component or fix."""
+    if not parsed or not is_specific_fix(gt_comp, gt_fix):
+        return False
+    gt_blob = f"{gt_comp or ''} {gt_fix or ''}"
+    gt_grps = _fix_groups(gt_blob)
+    gt_comp_toks = _fix_tokens(gt_comp)
+    gt_all_toks = _fix_tokens(gt_blob)
+    for s in parsed[:3]:
+        s_blob = f"{s.get('name', '')} {s.get('WHY', '')} {s.get('REPAIR', '')}"
+        if gt_grps and (_fix_groups(s_blob) & gt_grps):
+            return True
+        st = _fix_tokens(s_blob)
+        if gt_comp_toks and (gt_comp_toks & st):
+            return True
+        if len(gt_all_toks & st) >= 2:
+            return True
+    return False
 
 
 def is_holdout(make, text):
@@ -526,27 +652,35 @@ def _build_rich_case(veh, make_slug, mod_clean, year, dbp, codes, telem, syms, r
     return case_text
 
 
-def _sample_pre2012_cases(rng, per_make_target=30, max_year=2012):
+def _sample_pre2012_cases(rng, per_make_target=30, max_year=2012, require_outcome=False):
     cases = []
     for slug in bdd.ALL_MAKES:
         dbp = os.path.join(KB_DIR, f"{slug}.db")
         if not os.path.isfile(dbp):
             continue
         con = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)
+        out_join = (
+            "JOIN comm_outcome o ON o.thread_id=t.id AND o.op_confirmed=1 AND o.fix IS NOT NULL AND length(o.fix) > 8"
+            if require_outcome
+            else "LEFT JOIN comm_outcome o ON o.thread_id=t.id"
+        )
         rows = con.execute(
-            """SELECT t.id, t.model, t.year, t.engine, t.title,
-                      group_concat(DISTINCT c.code) AS codes
-               FROM comm_thread t
-               JOIN comm_code c ON c.thread_id=t.id AND c.op_had=1
-               WHERE t.model IS NOT NULL AND t.model != '' AND t.year BETWEEN 1996 AND ?
-               GROUP BY t.id
-               ORDER BY (count(DISTINCT c.code) >= 2) DESC, random() LIMIT ?""",
-            (int(max_year), per_make_target * 2),
+            f"""SELECT t.id, t.model, t.year, t.engine, t.title,
+                       group_concat(DISTINCT c.code) AS codes
+                FROM comm_thread t
+                {out_join}
+                JOIN comm_code c ON c.thread_id=t.id AND c.op_had=1
+                WHERE t.model IS NOT NULL AND t.model != '' AND t.year BETWEEN 1996 AND ?
+                GROUP BY t.id
+                ORDER BY MAX(coalesce(o.op_confirmed, 0)) DESC, (count(DISTINCT c.code) >= 2) DESC, random() LIMIT ?""",
+            (int(max_year), per_make_target * 3),
         ).fetchall()
         picked = 0
         for tid, mod, yr, eng, title, codes_str in rows:
             if picked >= per_make_target:
                 break
+            if (slug, int(tid)) in HOLDOUT_THREADS:
+                continue
             if is_holdout(slug, f"{yr} {mod} {title or ''}"):
                 continue
             codes = [x.strip() for x in (codes_str or "").split(",") if x.strip()][:3]
@@ -559,10 +693,15 @@ def _sample_pre2012_cases(rng, per_make_target=30, max_year=2012):
                 "SELECT component, evidence FROM comm_ruled_out WHERE thread_id=? LIMIT 2", (tid,)
             )]
             out_row = con.execute(
-                "SELECT component, fix FROM comm_outcome WHERE thread_id=?", (tid,)
+                "SELECT component, fix, op_confirmed FROM comm_outcome WHERE thread_id=?", (tid,)
             ).fetchone()
+            gt_comp = (out_row[0] or "").strip() if out_row else ""
+            gt_fix = (out_row[1] or "").strip() if out_row else ""
+            op_conf = bool(out_row[2]) if out_row else False
+            if require_outcome and not (op_conf and is_specific_fix(gt_comp, gt_fix)):
+                continue
             cases.append({
-                "thread_id": tid,
+                "thread_id": int(tid),
                 "make_slug": slug,
                 "make": slug.replace("_", " ").title(),
                 "model": mod,
@@ -571,7 +710,10 @@ def _sample_pre2012_cases(rng, per_make_target=30, max_year=2012):
                 "codes": codes,
                 "symptoms": "; ".join(syms) if syms else (title or f"Check engine light with {codes[0]}"),
                 "ruled_out": "; ".join(ruled),
-                "outcome_comp": (out_row[0] or out_row[1] or "") if out_row else "",
+                "outcome_comp": gt_comp or gt_fix,
+                "gt_comp": gt_comp,
+                "gt_fix": gt_fix,
+                "op_confirmed": op_conf,
             })
             picked += 1
         con.close()
@@ -583,7 +725,7 @@ def _wide_for_case(make, model, year, codes, syms, telem="", exclude_tid=None, c
     try:
         dbp = os.path.join(KB_DIR, f"{make}.db") if make else None
         own_db = dbp if (dbp and os.path.isfile(dbp)) else None
-        excl = ((own_db, exclude_tid),) if (own_db and exclude_tid) else ()
+        excl = _holdout_excl(own_db, exclude_tid)
         return CM.block(
             KB_DIR, codes or [], "" if codes else (syms or ""),
             embed=None, car_model=model or "", car_year=year,
@@ -812,7 +954,7 @@ def build_nocode_pack(teacher, rng, per_make=7, max_total=0):
         for tid, year, model, engine, title, fix, comp, oq in cands:
             if got_d >= per_make and got_f >= per_make:
                 break
-            if is_holdout(make, f"{year} {model} {title}"):
+            if (make, int(tid)) in HOLDOUT_THREADS or is_holdout(make, f"{year} {model} {title}"):
                 continue
             syms = [f"{s[0]} ({s[1]})" if s[1] else s[0] for s in conn.execute("SELECT symptom, condition FROM comm_symptom WHERE thread_id=? LIMIT 5", (tid,)) if s[0]]
             tests = [f"{x[0]} [{x[1] or 'check'}] -> {x[2] or x[3] or ''}".strip() for x in conn.execute("SELECT test, tool, result, status FROM comm_test WHERE thread_id=? LIMIT 4", (tid,)) if x[0]]
@@ -1609,7 +1751,95 @@ _DC_BAD_READINGS = [
 ]
 
 
-def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_brief=90, target_cust=70, holdout_terms=None, max_cases=0):
+def _prepare_workflow_case(c, rng, want_dc=False):
+    make_slug = c["make_slug"]
+    mod_clean = re.sub(rf"^{c['year']}\s+", "", (c["model"] or "").strip())
+    veh = f"{c['year']} {c['make']} {mod_clean}" + (f" {c['engine']}" if c.get("engine") else "")
+    dbp = os.path.join(KB_DIR, f"{make_slug}.db")
+    if not os.path.isfile(dbp):
+        return None
+    dc = ""
+    telem = rng.choice(bdd.TELEM_SCENARIOS)[1] if rng.random() < 0.6 else ""
+    if want_dc:
+        bad_telem = rng.choice(_DC_BAD_READINGS)
+        try:
+            ret_dc = Retriever(dbp, model=mod_clean, year=c["year"])
+            try:
+                fl_dc = sanity_check.check({"dtcs": ", ".join(c["codes"]), "telemetry": bad_telem}, ret_dc)
+            finally:
+                ret_dc.db.close()
+            cand_dc = sanity_check.block([f for f in fl_dc if f.get("level", "flag") == "flag"])
+            if cand_dc.startswith("DATA CHECK"):
+                dc = cand_dc
+                telem = bad_telem
+        except Exception:
+            dc = ""
+    ruled = c.get("ruled_out") or ""
+    case_no_wide = _build_rich_case(
+        veh, make_slug, mod_clean, c["year"], dbp, c["codes"], telem, c["symptoms"],
+        ruled_out=ruled, rng=rng,
+        allow_zones=not dc, allow_mode06=not dc, allow_past=not dc, allow_notes=not dc,
+    )
+    tid = c.get("thread_id") or c.get("tid")
+    excl = _holdout_excl(dbp, tid)
+    wide = CM.block(
+        KB_DIR, c["codes"], "" if c["codes"] else c["symptoms"], embed=None,
+        car_model=mod_clean, car_year=c["year"], exclude_threads=excl,
+        cap=1400, own_db=dbp, live="" if dc else telem, tests=True, compact=True,
+    )
+    case_full = f"{case_no_wide}\n{wide}" if wide else case_no_wide
+    kb_ctx = safe_kb_ctx(make_slug, f"{c['year']} {mod_clean}", c["codes"], c["symptoms"], budget=1800)
+    ot_txt = _owner_tests_text(dbp, mod_clean, c["year"], c["codes"], c["symptoms"], cap=700)
+    ctx = W.neutral_headers("\n\n".join(x for x in (kb_ctx, ot_txt) if x))
+    if not ctx and not wide:
+        return None
+    return {
+        "make_slug": make_slug,
+        "veh": veh,
+        "tid": int(tid) if tid is not None else None,
+        "dc": dc,
+        "ruled": ruled,
+        "case_no_wide": case_no_wide,
+        "wide": wide,
+        "case_full": case_full,
+        "ctx": ctx,
+    }
+
+
+def _generate_suspects_row(teacher, c, prep):
+    top = f"{prep['dc']}\n\n" if prep["dc"] else ""
+    p_sus, refs_sus = W.suspects_prompt(top, prep["case_full"], prep["ctx"], most=3)
+    if len(p_sus) > 10500:
+        return None, None, None
+    ans_s = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_sus}], temperature=0.05, num_predict=1550, num_ctx=4096)
+    ok_s, _ = validate_suspects(ans_s, p_sus, refs_sus, max_words=960, skip_dtc_cov=bool(prep["dc"]))
+    if not (ok_s and len(p_sus) + len(ans_s) <= 13500):
+        return None, None, None
+    parsed_s = W.parse_suspects(ans_s)
+    gt_comp = c.get("gt_comp") or ""
+    gt_fix = c.get("gt_fix") or ""
+    op_conf = bool(c.get("op_confirmed"))
+    if (not prep["dc"]) and op_conf and is_specific_fix(gt_comp, gt_fix):
+        if not gt_fix_hit(parsed_s, gt_comp, gt_fix):
+            return None, None, None
+    row = {
+        "source": "suspects_deck_4k",
+        "make": prep["make_slug"],
+        "thread_id": prep["tid"],
+        "data_check": bool(prep["dc"]),
+        "op_confirmed": op_conf,
+        "gt_comp": gt_comp,
+        "gt_fix": gt_fix,
+        "messages": [
+            {"role": "system", "content": P.DEEP_SYSTEM},
+            {"role": "user", "content": p_sus},
+            {"role": "assistant", "content": ans_s.strip()},
+        ],
+    }
+    return row, parsed_s, ans_s
+
+
+def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_brief=90, target_cust=70, holdout_terms=None, max_cases=0, extra_confirmed=0):
     out_d_p = os.path.join(DATA_DIR, "sft_workflow_deep.jsonl")
     out_f_p = os.path.join(DATA_DIR, "sft_workflow_fast.jsonl")
     deep_out = load_jsonl(out_d_p)
@@ -1620,111 +1850,73 @@ def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_
     n_cu = sum(1 for r in fast_out if r.get("source") == "customer_summary")
     n_dc = sum(1 for r in deep_out if r.get("source") == "suspects_deck_4k" and r.get("data_check"))
     seen_wf = set()
+    seen_tids = set()
     for r in deep_out:
         if r.get("source") == "suspects_deck_4k":
+            if r.get("thread_id") is not None and r.get("make"):
+                seen_tids.add((r["make"], int(r["thread_id"])))
             u_txt = (r.get("messages") or [{}])[1].get("content", "")
             mv = re.search(r"(?im)^Vehicle\s*:\s*(.+)$", u_txt)
             ms = re.search(r"(?im)^Symptoms\s*:\s*(.+)$", u_txt)
             seen_wf.add((r.get("make") or "", (mv.group(1) if mv else "").strip(), (ms.group(1) if ms else "").strip()[:80]))
-    if n_sus >= target_sus and n_rr >= target_rerank and n_br >= target_brief and n_cu >= target_cust:
+    if n_sus >= target_sus and n_rr >= target_rerank and n_br >= target_brief and n_cu >= target_cust and extra_confirmed <= 0:
         print(f"[SKIP] Workflow pack already built ({out_d_p})", flush=True)
         return deep_out, fast_out
 
-    cases = _sample_pre2012_cases(rng, per_make_target=30 if target_sus > 10 else 3, max_year=2012)
-    rng.shuffle(cases)
-    if max_cases:
-        cases = cases[:max_cases]
-    dc_target = max(1, int(round(target_sus * 0.12)))
-    print(
-        f"\n=== [5d/6] Building Workflow Modes "
-        f"(suspects_deck_4k={n_sus}/{target_sus}, rerank={n_rr}/{target_rerank}, brief={n_br}/{target_brief}, "
-        f"customer={n_cu}/{target_cust}, dc_target={dc_target}; pool={len(cases)}) ===",
-        flush=True,
-    )
-
-    for idx, c in enumerate(cases, 1):
-        if n_sus >= target_sus and n_rr >= target_rerank and n_br >= target_brief and n_cu >= target_cust:
-            break
-        make_slug = c["make_slug"]
-        mod_clean = re.sub(rf"^{c['year']}\s+", "", (c["model"] or "").strip())
-        veh = f"{c['year']} {c['make']} {mod_clean}" + (f" {c['engine']}" if c.get("engine") else "")
-        wf_key = (make_slug, veh.strip(), (c.get("symptoms") or "").strip()[:80])
-        if wf_key in seen_wf:
-            continue
-        if is_holdout(make_slug, veh):
-            continue
-        dbp = os.path.join(KB_DIR, f"{make_slug}.db")
-        if not os.path.isfile(dbp):
-            continue
-
-        want_dc = (n_sus < target_sus and n_dc < dc_target and (n_dc == 0 or rng.random() < 0.14))
-        dc = ""
-        telem = rng.choice(bdd.TELEM_SCENARIOS)[1] if rng.random() < 0.6 else ""
-        if want_dc:
-            bad_telem = rng.choice(_DC_BAD_READINGS)
-            try:
-                ret_dc = Retriever(dbp, model=mod_clean, year=c["year"])
-                try:
-                    fl_dc = sanity_check.check({"dtcs": ", ".join(c["codes"]), "telemetry": bad_telem}, ret_dc)
-                finally:
-                    ret_dc.db.close()
-                cand_dc = sanity_check.block([f for f in fl_dc if f.get("level", "flag") == "flag"])
-                if cand_dc.startswith("DATA CHECK"):
-                    dc = cand_dc
-                    telem = bad_telem
-            except Exception:
-                dc = ""
-
-        ruled = c.get("ruled_out") or ""
-        case_no_wide = _build_rich_case(
-            veh, make_slug, mod_clean, c["year"], dbp, c["codes"], telem, c["symptoms"],
-            ruled_out=ruled, rng=rng,
-            allow_zones=not dc, allow_mode06=not dc, allow_past=not dc, allow_notes=not dc,
+    if not (n_sus >= target_sus and n_rr >= target_rerank and n_br >= target_brief and n_cu >= target_cust):
+        cases = _sample_pre2012_cases(rng, per_make_target=30 if target_sus > 10 else 3, max_year=2012)
+        rng.shuffle(cases)
+        if max_cases:
+            cases = cases[:max_cases]
+        dc_target = max(1, int(round(target_sus * 0.12)))
+        print(
+            f"\n=== [5d/6] Building Workflow Modes "
+            f"(suspects_deck_4k={n_sus}/{target_sus}, rerank={n_rr}/{target_rerank}, brief={n_br}/{target_brief}, "
+            f"customer={n_cu}/{target_cust}, dc_target={dc_target}; pool={len(cases)}) ===",
+            flush=True,
         )
-        tid = c.get("thread_id") or c.get("tid")
-        excl = ((dbp, tid),) if tid else ()
-        wide = CM.block(
-            KB_DIR, c["codes"], "" if c["codes"] else c["symptoms"], embed=None,
-            car_model=mod_clean, car_year=c["year"], exclude_threads=excl,
-            cap=1400, own_db=dbp, live="" if dc else telem, tests=True, compact=True,
-        )
-        case_full = f"{case_no_wide}\n{wide}" if wide else case_no_wide
-        kb_ctx = safe_kb_ctx(make_slug, f"{c['year']} {mod_clean}", c["codes"], c["symptoms"], budget=1800)
-        ot_txt = _owner_tests_text(dbp, mod_clean, c["year"], c["codes"], c["symptoms"], cap=700)
-        ctx = W.neutral_headers("\n\n".join(x for x in (kb_ctx, ot_txt) if x))
-        if not ctx and not wide:
-            continue
 
-        if n_br < target_brief and wide and not dc:
-            p_br = W.brief_prompt(case_no_wide, wide)
-            brief_sys = P.FAST_SYSTEM + "\n[FORMATTING RULE: Keep strictly under 210 words (4-7 plain sentences, zero bullets, headings, or '$' prices). Quote numbers verbatim.]"
-            ans_br = bdd.ollama_chat(teacher, brief_sys, [{"role": "user", "content": p_br}], temperature=0.3, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
-            if validate_brief(ans_br, p_br)[0]:
-                fast_out.append({
-                    "source": "field_brief", "make": make_slug,
-                    "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_br}, {"role": "assistant", "content": ans_br.strip()}],
-                })
-                n_br += 1
-
-        if n_sus < target_sus or (not dc and (n_rr < target_rerank or n_cu < target_cust)):
-            top = f"{dc}\n\n" if dc else ""
-            p_sus, refs_sus = W.suspects_prompt(top, case_full, ctx, most=3)
-            if len(p_sus) > 10500:
+        for idx, c in enumerate(cases, 1):
+            if n_sus >= target_sus and n_rr >= target_rerank and n_br >= target_brief and n_cu >= target_cust:
+                break
+            make_slug = c["make_slug"]
+            mod_clean = re.sub(rf"^{c['year']}\s+", "", (c["model"] or "").strip())
+            veh = f"{c['year']} {c['make']} {mod_clean}" + (f" {c['engine']}" if c.get("engine") else "")
+            wf_key = (make_slug, veh.strip(), (c.get("symptoms") or "").strip()[:80])
+            tid_c = c.get("thread_id") or c.get("tid")
+            if wf_key in seen_wf or (tid_c is not None and (make_slug, int(tid_c)) in seen_tids):
                 continue
-            ans_s = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_sus}], temperature=0.05, num_predict=1550, num_ctx=4096)
-            ok_s, _ = validate_suspects(ans_s, p_sus, refs_sus, max_words=960, skip_dtc_cov=bool(dc))
-            if ok_s and len(p_sus) + len(ans_s) <= 13500:
-                if n_sus < target_sus:
-                    deep_out.append({
-                        "source": "suspects_deck_4k", "make": make_slug, "data_check": bool(dc),
-                        "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_sus}, {"role": "assistant", "content": ans_s.strip()}],
+            if is_holdout(make_slug, veh):
+                continue
+            want_dc = (n_sus < target_sus and n_dc < dc_target and (n_dc == 0 or rng.random() < 0.14))
+            prep = _prepare_workflow_case(c, rng, want_dc=want_dc)
+            if not prep:
+                continue
+
+            if n_br < target_brief and prep["wide"] and not prep["dc"]:
+                p_br = W.brief_prompt(prep["case_no_wide"], prep["wide"])
+                brief_sys = P.FAST_SYSTEM + "\n[FORMATTING RULE: Keep strictly under 210 words (4-7 plain sentences, zero bullets, headings, or '$' prices). Quote numbers verbatim.]"
+                ans_br = bdd.ollama_chat(teacher, brief_sys, [{"role": "user", "content": p_br}], temperature=0.3, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
+                if validate_brief(ans_br, p_br)[0]:
+                    fast_out.append({
+                        "source": "field_brief", "make": make_slug, "thread_id": prep["tid"],
+                        "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_br}, {"role": "assistant", "content": ans_br.strip()}],
                     })
+                    n_br += 1
+
+            if n_sus < target_sus or (not prep["dc"] and (n_rr < target_rerank or n_cu < target_cust)):
+                row_s, parsed_s, _ = _generate_suspects_row(teacher, c, prep)
+                if not row_s:
+                    continue
+                if n_sus < target_sus:
+                    deep_out.append(row_s)
                     seen_wf.add(wf_key)
+                    if prep["tid"] is not None:
+                        seen_tids.add((make_slug, prep["tid"]))
                     n_sus += 1
-                    if dc:
+                    if prep["dc"]:
                         n_dc += 1
-                parsed_s = W.parse_suspects(ans_s)
-                if not dc and n_rr < target_rerank and len(parsed_s) >= 2:
+                if not prep["dc"] and n_rr < target_rerank and len(parsed_s) >= 2:
                     r_mode = rng.random()
                     meas = rng.choice([
                         "tested within factory spec; normal under load",
@@ -1749,34 +1941,66 @@ def build_workflow_pack(teacher, rng, target_sus=300, target_rerank=140, target_
                             res_list.append(dict(parsed_s[1], state="not tested", result="abnormal reading noticed on live scan"))
                     ro_names = [x["name"] for x in ro_items] + [
                         re.sub(r"\([^)]*\)", "", x).strip()
-                        for x in re.split(r"[;,]+", ruled or "")
+                        for x in re.split(r"[;,]+", prep["ruled"] or "")
                         if len(re.sub(r"\([^)]*\)", "", x).strip()) >= 4
                     ]
                     res_txt = W.results_text(res_list)
-                    p_rr, refs_rr = W.suspects_prompt("", case_full, ctx, most=3, results=res_txt, none_of=use_none_of)
+                    p_rr, refs_rr = W.suspects_prompt("", prep["case_full"], prep["ctx"], most=3, results=res_txt, none_of=use_none_of)
                     if len(p_rr) <= 11000:
                         ans_rr = bdd.ollama_chat(teacher, _SUSPECTS_TEACHER_SYS, [{"role": "user", "content": p_rr}], temperature=0.05, num_predict=1550, num_ctx=4096)
                         if validate_suspects(ans_rr, p_rr, refs_rr, expect_ruled_out=ro_names, max_words=960)[0] and len(p_rr) + len(ans_rr) <= 13800:
                             deep_out.append({
-                                "source": "suspects_rerank", "make": make_slug,
+                                "source": "suspects_rerank", "make": make_slug, "thread_id": prep["tid"],
                                 "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_rr}, {"role": "assistant", "content": ans_rr.strip()}],
                             })
                             n_rr += 1
-                if not dc and n_cu < target_cust and parsed_s:
+                if not prep["dc"] and n_cu < target_cust and parsed_s:
                     pick = [dict(x, result="verified faulty during shop diagnostic check") for x in parsed_s[:rng.choice((1, 2))]]
-                    p_cu = W.customer_prompt(veh, pick)
+                    p_cu = W.customer_prompt(prep["veh"], pick)
                     ans_cu = bdd.ollama_chat(teacher, P.FAST_SYSTEM, [{"role": "user", "content": p_cu}], temperature=0.25, num_predict=360, num_ctx=4096, think_budget=_fast_tb())
                     if validate_customer(ans_cu, p_cu)[0]:
                         fast_out.append({
-                            "source": "customer_summary", "make": make_slug,
+                            "source": "customer_summary", "make": make_slug, "thread_id": prep["tid"],
                             "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p_cu}, {"role": "assistant", "content": ans_cu.strip()}],
                         })
                         n_cu += 1
 
-        if idx % 10 == 0:
-            write_jsonl(out_d_p, deep_out)
-            write_jsonl(out_f_p, fast_out)
-            print(f"  [WORKFLOW {idx}/{len(cases)}] sus={n_sus}/{target_sus} (dc={n_dc}) rerank={n_rr}/{target_rerank} brief={n_br}/{target_brief} cust={n_cu}/{target_cust}", flush=True)
+            if idx % 10 == 0:
+                write_jsonl(out_d_p, deep_out)
+                write_jsonl(out_f_p, fast_out)
+                print(f"  [WORKFLOW {idx}/{len(cases)}] sus={n_sus}/{target_sus} (dc={n_dc}) rerank={n_rr}/{target_rerank} brief={n_br}/{target_brief} cust={n_cu}/{target_cust}", flush=True)
+
+    if extra_confirmed > 0:
+        extra_cases = _sample_pre2012_cases(rng, per_make_target=max(12, extra_confirmed // 10), max_year=2012, require_outcome=True)
+        if max_cases:
+            extra_cases = extra_cases[:max_cases]
+        added = 0
+        print(f"\n=== [5d+] Top-Up {extra_confirmed} Verified op_confirmed=1 Suspects Rows (pool={len(extra_cases)}) ===", flush=True)
+        for idx_e, c in enumerate(extra_cases, 1):
+            if added >= extra_confirmed:
+                break
+            make_slug = c["make_slug"]
+            mod_clean = re.sub(rf"^{c['year']}\s+", "", (c["model"] or "").strip())
+            veh = f"{c['year']} {c['make']} {mod_clean}" + (f" {c['engine']}" if c.get("engine") else "")
+            wf_key = (make_slug, veh.strip(), (c.get("symptoms") or "").strip()[:80])
+            tid_c = c.get("thread_id") or c.get("tid")
+            if wf_key in seen_wf or (tid_c is not None and (make_slug, int(tid_c)) in seen_tids):
+                continue
+            if is_holdout(make_slug, veh):
+                continue
+            prep = _prepare_workflow_case(c, rng, want_dc=False)
+            if not prep:
+                continue
+            row_s, _, _ = _generate_suspects_row(teacher, c, prep)
+            if row_s:
+                deep_out.append(row_s)
+                seen_wf.add(wf_key)
+                if prep["tid"] is not None:
+                    seen_tids.add((make_slug, prep["tid"]))
+                added += 1
+                if added % 5 == 0:
+                    write_jsonl(out_d_p, deep_out)
+                    print(f"  [CONFIRMED TOPUP {idx_e}/{len(extra_cases)}] added={added}/{extra_confirmed}", flush=True)
 
     write_jsonl(out_d_p, deep_out)
     write_jsonl(out_f_p, fast_out)
@@ -1920,7 +2144,7 @@ def build_brainstorm_sim_pack(teacher, rng, target_single=110, target_multiturn=
                 if ok1 and len(p1) + len(ans1) <= 12500:
                     if n_s < target_single:
                         fast_out.append({
-                            "source": "brainstorm_sim_fast", "angle": ang, "make": make_slug,
+                            "source": "brainstorm_sim_fast", "angle": ang, "make": make_slug, "thread_id": tid,
                             "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p1}, {"role": "assistant", "content": ans1.strip()}],
                         })
                         n_s += 1
@@ -1933,7 +2157,7 @@ def build_brainstorm_sim_pack(teacher, rng, target_single=110, target_multiturn=
                             ok2, _ = validate_chat_v2(ans2, p2)
                             if ok2 and len(p2) + len(ans2) <= 13000:
                                 fast_out.append({
-                                    "source": "brainstorm_multiturn_fast", "angle": ang, "make": make_slug,
+                                    "source": "brainstorm_multiturn_fast", "angle": ang, "make": make_slug, "thread_id": tid,
                                     "messages": [{"role": "system", "content": P.FAST_SYSTEM}, {"role": "user", "content": p2}, {"role": "assistant", "content": ans2.strip()}],
                                 })
                                 n_mt += 1
@@ -1945,7 +2169,7 @@ def build_brainstorm_sim_pack(teacher, rng, target_single=110, target_multiturn=
                 ans_deb = bdd.ollama_chat(teacher, _DEBATE_TEACHER_SYS, [{"role": "user", "content": p_deb}], temperature=0.25, num_predict=820, num_ctx=4096)
                 if validate_debate(ans_deb, p_deb)[0] and len(p_deb) + len(ans_deb) <= 13500:
                     deep_out.append({
-                        "source": "brainstorm_debate_wide", "make": make_slug,
+                        "source": "brainstorm_debate_wide", "make": make_slug, "thread_id": tid,
                         "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_deb}, {"role": "assistant", "content": ans_deb.strip()}],
                     })
                     n_deb += 1
@@ -1957,7 +2181,7 @@ def build_brainstorm_sim_pack(teacher, rng, target_single=110, target_multiturn=
                 ans_wild = bdd.ollama_chat(teacher, _WILDCARD_TEACHER_SYS, [{"role": "user", "content": p_wild}], temperature=0.45, num_predict=860, num_ctx=4096)
                 if validate_wildcard(ans_wild, p_wild)[0] and len(p_wild) + len(ans_wild) <= 13500:
                     deep_out.append({
-                        "source": "brainstorm_wildcard_wide", "make": make_slug,
+                        "source": "brainstorm_wildcard_wide", "make": make_slug, "thread_id": tid,
                         "messages": [{"role": "system", "content": P.DEEP_SYSTEM}, {"role": "user", "content": p_wild}, {"role": "assistant", "content": ans_wild.strip()}],
                     })
                     n_wild += 1
@@ -2110,10 +2334,28 @@ def _downsample_v1_deep(rows, rng, max_total=300):
     return out
 
 
+def _scrub_holdout_rows(rows):
+    if not HOLDOUT_THREADS:
+        return rows
+    kept = []
+    for r in rows:
+        mk = _norm_make_slug(r.get("make") or "")
+        tid = r.get("thread_id") if r.get("thread_id") is not None else r.get("tid")
+        if tid is None:
+            meta = r.get("meta") or {}
+            if meta.get("thread_id") is not None or meta.get("tid") is not None:
+                tid = meta.get("thread_id") if meta.get("thread_id") is not None else meta.get("tid")
+            mk = mk or _norm_make_slug(meta.get("make") or "")
+        if tid is not None and mk and (mk, int(tid)) in HOLDOUT_THREADS:
+            continue
+        kept.append(r)
+    return kept
+
+
 def main():
     global DATA_DIR
     ap = argparse.ArgumentParser()
-    ap.add_argument("--teacher", default="qwen3.6:35b-a3b-q4_K_M")
+    ap.add_argument("--teacher", default="qwen4-35b-q4")
     ap.add_argument("--heavy-teacher", default="", help="Teacher for Debate & Wildcard (defaults to --teacher)")
     ap.add_argument("--teacher-api", choices=("ollama", "openai"), default="ollama")
     ap.add_argument("--teacher-url", default="")
@@ -2121,10 +2363,14 @@ def main():
     ap.add_argument("--data-dir", default=DEFAULT_DATA_DIR)
     ap.add_argument("--per-make", type=int, default=7)
     ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2005 honda civic')")
+    ap.add_argument("--holdout-threads", default="", help="JSON file of held-out (make, thread_id) eval threads to exclude")
+    ap.add_argument("--extra-confirmed-suspects", type=int, default=0, help="Append N extra op_confirmed=1 suspects_deck_4k rows gated by gt_fix_hit")
     ap.add_argument("--seed", type=int, default=20261202)
     ap.add_argument("--smoke", action="store_true", help="Run tiny 2-row verification build across all packs")
     a = ap.parse_args()
     HOLDOUT_TERMS[:] = [t.lower() for t in a.holdout.split() if t.strip()]
+    HOLDOUT_THREADS.clear()
+    HOLDOUT_THREADS.update(load_holdout_threads(a.holdout_threads))
 
     DATA_DIR = os.path.abspath(a.data_dir)
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -2147,7 +2393,7 @@ def main():
         sop_d = build_sop_pack(a.teacher, rng, target_sop=2)
         field_f = build_field_curveballs_pack(a.teacher, rng, v1_fast, target_q=2, target_pivots=2)
         td_d, td_f = build_testdrive_telemetry_pack(a.teacher, rng, target_suspects=2, target_deep=1, target_fast=2, target_debate=1, max_combos=8)
-        wf_d, wf_f = build_workflow_pack(a.teacher, rng, target_sus=3, target_rerank=2, target_brief=2, target_cust=2, holdout_terms=HOLDOUT_TERMS, max_cases=16)
+        wf_d, wf_f = build_workflow_pack(a.teacher, rng, target_sus=3, target_rerank=2, target_brief=2, target_cust=2, holdout_terms=HOLDOUT_TERMS, max_cases=16, extra_confirmed=a.extra_confirmed_suspects)
         bs_d, bs_f = build_brainstorm_sim_pack(a.teacher, rng, target_single=2, target_multiturn=2, target_debate_q=1, target_wild_q=1, max_cases=16)
         uif_f = build_ui_fast_pack(a.teacher, rng, target_intake=2, target_common=2)
     else:
@@ -2158,13 +2404,13 @@ def main():
         sop_d = build_sop_pack(a.teacher, rng)
         field_f = build_field_curveballs_pack(a.teacher, rng, v1_fast)
         td_d, td_f = build_testdrive_telemetry_pack(a.teacher, rng)
-        wf_d, wf_f = build_workflow_pack(a.teacher, rng, holdout_terms=HOLDOUT_TERMS)
+        wf_d, wf_f = build_workflow_pack(a.teacher, rng, holdout_terms=HOLDOUT_TERMS, extra_confirmed=a.extra_confirmed_suspects)
         bs_d, bs_f = build_brainstorm_sim_pack(a.teacher, rng)
         uif_f = build_ui_fast_pack(a.teacher, rng)
 
     v1_d_kept = _downsample_v1_deep(reformat_v1_deep(v1_deep), rng, max_total=15 if a.smoke else 300)
-    deep_v2 = v1_d_kept + yt_d + nc_d + se_d + modes_d + sop_d + td_d + wf_d + bs_d
-    fast_v2 = reformat_v1_fast(v1_fast) + yt_f + nc_f + se_f + field_f + td_f + wf_f + bs_f + uif_f
+    deep_v2 = _scrub_holdout_rows(v1_d_kept + yt_d + nc_d + se_d + modes_d + sop_d + td_d + wf_d + bs_d)
+    fast_v2 = _scrub_holdout_rows(reformat_v1_fast(v1_fast) + yt_f + nc_f + se_f + field_f + td_f + wf_f + bs_f + uif_f)
     write_jsonl(os.path.join(DATA_DIR, "sft_deep_v2.jsonl"), deep_v2)
     write_jsonl(os.path.join(DATA_DIR, "sft_fast_v2.jsonl"), fast_v2)
 

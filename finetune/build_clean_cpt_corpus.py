@@ -51,6 +51,41 @@ SE_TRIVIA_RE = re.compile(
 
 
 HOLDOUT_TERMS = []
+HOLDOUT_THREADS = set()
+
+
+def _norm_make_slug(make):
+    return re.sub(r"[^a-z0-9]+", "_", (make or "").strip().lower()).strip("_")
+
+
+def load_holdout_threads(path):
+    """Load held-out (make_slug, thread_id) pairs from a JSON file so eval threads stay unseen."""
+    out = set()
+    if not path or not os.path.isfile(path):
+        return out
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return out
+    items = data.get("threads", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+    for item in items:
+        if isinstance(item, str):
+            m = re.match(r"^(.+)_(\d+)$", item.strip())
+            if m:
+                out.add((_norm_make_slug(m.group(1)), int(m.group(2))))
+        elif isinstance(item, dict):
+            mk = _norm_make_slug(item.get("make") or item.get("make_slug") or "")
+            tid = item.get("thread_id") if item.get("thread_id") is not None else item.get("tid")
+            if (not mk or tid is None) and isinstance(item.get("id"), str):
+                m = re.match(r"^(.+)_(\d+)$", item["id"].strip())
+                if m:
+                    mk = mk or _norm_make_slug(m.group(1))
+                    if tid is None:
+                        tid = int(m.group(2))
+            if mk and tid is not None:
+                out.add((mk, int(tid)))
+    return out
 
 
 def is_holdout(text, year_range=None):
@@ -91,8 +126,11 @@ def parse_json3(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--holdout", default="", help="Space-separated terms to exclude for blind eval (e.g. '2005 honda civic')")
+    ap.add_argument("--holdout-threads", default="", help="JSON file of held-out (make, thread_id) eval threads to exclude")
     args = ap.parse_args()
     HOLDOUT_TERMS[:] = [t.lower() for t in args.holdout.split() if t.strip()]
+    HOLDOUT_THREADS.clear()
+    HOLDOUT_THREADS.update(load_holdout_threads(args.holdout_threads))
     t0 = time.time()
     rng = random.Random(20261202)
     docs = []
@@ -179,7 +217,7 @@ def main():
                     LIMIT 2500
                     """
                 ).fetchall()
-                if not is_holdout(f"{make} {r[1] or ''} {r[2] or ''}")
+                if (make, int(r[0])) not in HOLDOUT_THREADS and not is_holdout(f"{make} {r[1] or ''} {r[2] or ''}")
             ]
             if tids:
                 for b in range(0, len(tids), 400):
@@ -196,6 +234,8 @@ def main():
                         if len(joined) >= 120 and not is_holdout(f"{make} {joined}"):
                             docs.append({
                                 "source": "community_verified",
+                                "make": make,
+                                "thread_id": int(tid),
                                 "text": f"[Verified Community Diagnostic Case | {make.replace('_',' ').title()}]\n{joined}",
                             })
                             n_comm += 1

@@ -1,5 +1,7 @@
 # Fine-tuning results, v1 (multi-make holdout)
 
+> **v1 snapshot note:** These are the initial **v1** results (`qwen3.6` teacher, ~1,000 examples, pre-v2-OPD). The **v2** pipeline in [FINETUNING_PIPELINE.md](FINETUNING_PIPELINE.md) switches the teacher to **`Qwen4-35B-A3B` (`--thinking`)**, enforces zero-leakage thread-ID holdouts (`--holdout-threads`), gates confirmed Suspects outcomes (`gt_fix_hit`), adds `missed_gt_fix` rejection to Stage 2 DPO, and targets a 4-way on-deck `.rkllm` (`W8A8_G128`) fix-rank evaluation (`stock 4B` ± RAG vs. `v2 4B` ± RAG) on `100+` held-out cases.
+
 These are the first results from the fine-tuning pipeline in [FINETUNING_PIPELINE.md](FINETUNING_PIPELINE.md). A stock
 Qwen3-4B was compared with two fine-tuned versions of it on 35 held-out cases from 21 makes: 18 Final Diagnosis
 cases, 7 "ruled-out trap" cases and 10 Brainstorm chats. None of the held-out cars were in the training data.

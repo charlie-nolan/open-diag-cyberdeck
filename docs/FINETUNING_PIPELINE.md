@@ -71,8 +71,11 @@ flowchart LR
 ```
 
 The training data comes from the 27 makes that have community data extracted so far (the `ALL_MAKES` list in
-`finetune/build_diag_dataset.py`), not from all 53 make databases. Cars chosen with `--holdout` are left out of every
-stage so they can be used for testing.
+`finetune/build_diag_dataset.py`), not from all 53 make databases. In addition to optional single-vehicle `--holdout`
+filtering, pass `--holdout-threads holdout_threads.json` across both `build_clean_cpt_corpus.py` and
+`build_multimode_dataset.py` so every `(make, thread_id)` benchmark case is excluded from Stage 0 CPT, Stage 1 SFT,
+Stage 2 DPO, `[ACROSS ALL CARS]` cross-make snippets, and RKLLM calibration — without that thread-ID blocklist, eval
+threads drawn from the same community tables leak verbatim through Stage 0 CPT.
 
 ### Stage 0: continued pretraining
 
@@ -102,11 +105,11 @@ To eliminate train-vs-runtime drift, the builder calls the app's deterministic P
 - `app/telemetry_ref.py`: injects per-car manual `OUT OF ZONE HIGH/LOW ... manual points to:` lines alongside `live_data.drive_summary()` time series.
 - `app/obd_all.py`, `app/car_records.py`, and `app/sanity_check.py`: injects decoded CAN `Mode 06` failures, longitudinal per-VIN earlier-visit comparisons, `DATA CHECK` sensor-physics flags, and mechanic chat notes.
 
-All modes are trained together in one shuffled pass, because training one mode after another made the model forget the earlier formats. A larger teacher model writes the answers (by default `qwen3.6:35b-a3b-q4_K_M` through Ollama, or any OpenAI-compatible server with `--teacher-api openai`). Every example has to pass `app/faithfulness.py`, `app/answer_check.py`, `app/wildcard_check.py`, or `app/workflow.py` (`EXPLAINS:` active-DTC coverage, ruled-out non-repeat, and short-ID tag resolution) before it goes in.
+All modes are trained together in one shuffled pass, because training one mode after another made the model forget the earlier formats. In v2, the stronger **`Qwen4-35B-A3B` (`--thinking`, via OpenAI-compatible `llama-server`)** is the default `--teacher` (replacing v1 `qwen3.6:35b-a3b-q4_K_M`, which can still be selected explicitly with `--teacher` / `--teacher-api ollama`). Every example has to pass `app/faithfulness.py`, `app/answer_check.py`, `app/wildcard_check.py`, or `app/workflow.py` (`EXPLAINS:` active-DTC coverage, ruled-out non-repeat, and short-ID tag resolution) before it goes in. For `suspects_deck_4k`, `op_confirmed = 1` threads are prioritized (`--extra-confirmed-suspects` can append additional verified rows), and blind teacher generations whose top 3 miss a specific confirmed outcome (`gt_fix_hit`) are dropped rather than regenerated with hidden fix hints so the student never learns to rationalize conclusions unsupported by prompt evidence.
 
 ### Stage 2: DPO on the model's own mistakes
 
-After Stage 1, the new model answers a **stratified 180-probe set** (`80` Suspects probes across deck/re-rank/test-drive plus Brainstorm, Debate, Wildcard, and short UI helpers). Answers that fail `faithfulness.check()`, `wildcard_check.check()`, `EXPLAINS:` active-DTC coverage, or `ALREADY TESTED` ruled-out compliance become the "rejected" side of a pair, and the teacher's checked answer for the same prompt is the "chosen" side (`colab/cyberdeck_colab_multistage_finetune.ipynb`, DPO beta 0.1). The first version collected its pairs from the stock model instead (`finetune/collect_onpolicy_dpo.py`), which go stale once Stage 1 has changed the model's habits.
+After Stage 1, the new model answers a **stratified 190-probe set** (`50` `suspects_deck_4k` prioritizing `op_confirmed = 1` answer-keyed rows, `25` `suspects_rerank`, `15` `testdrive_suspects`, plus Brainstorm, Debate, Wildcard, and short UI helpers). Answers that fail `faithfulness.check()`, `wildcard_check.check()`, `EXPLAINS:` active-DTC coverage, `ALREADY TESTED` ruled-out compliance, or `missed_gt_fix` (failing to put the confirmed outcome in the top 3 when the chosen answer did) become the "rejected" side of a pair, and the teacher's checked answer for the same prompt is the "chosen" side (`colab/cyberdeck_colab_multistage_finetune.ipynb`, DPO beta 0.1). The first version collected its pairs from the stock model instead (`finetune/collect_onpolicy_dpo.py`), which go stale once Stage 1 has changed the model's habits.
 
 Two bugs in the Stage 2 cell were fixed on 2026-12-07, so the Stage 2 checkpoints trained before that date
 include both:
@@ -124,14 +127,11 @@ The Stage 1 and Stage 2 checkpoints are saved, along with a 70/30 blend of the t
 converts the chosen one to `.rkllm`, calibrated with 512 prompts from the app's own modes (built by
 `finetune/build_multimode_dataset.py`), rendered through the model's own chat template (`--calib-json`).
 
-## 4. A caution about the results
+## 4. A caution about the results, evaluation plan & weights provenance
 
-The gates above (`faithfulness`, `answer_check`, `wildcard_check`) are used in three places: to filter the training
-data, to pick the DPO pairs, and to score the finished model. A model trained to pass a check will pass that check
-more often, whether or not it diagnoses better. So the pass-rate gains in [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md)
-partly measure the model learning the test. The blind judge comparison and the real-repair tests (owner-confirmed
-fixes, as in [BENCHMARK_QWEN4.md](BENCHMARK_QWEN4.md)) are the better guide, and a second, independent grader is
-still needed.
+- **Rule checks vs. diagnosis accuracy:** The gates above (`faithfulness`, `answer_check`, `wildcard_check`) are used to filter training data, pick format-based DPO pairs, and score v1. A model trained to pass a check passes it more often, whether or not it diagnoses better, which is why v2 adds `gt_fix_hit` gating in SFT and `missed_gt_fix` rejection in Stage 2a DPO.
+- **Zero-leakage holdout & v2 4-way `.rkllm` benchmark:** Before benchmarking v2, every evaluation `(make, thread_id)` must be scrubbed from CPT, SFT, DPO, and calibration via `--holdout-threads`. The planned v2 experiment tests the exact **4-way matrix** (`stock 4B` with/without RAG and `v2 4B` with/without RAG, plus `v2 9B`) on `100+` held-out confirmed repairs, scored by deterministic part-name fix-rank (`gt_fix_hit` + human spot-check), **measured on the converted `W8A8_G128` `.rkllm` on the Orange Pi 5** rather than only PC BF16 weights. Offline simulators (`sim/fleet_sim.py`, `sim/cases_set*.json`) are protocol/regression harnesses, not substitutes for real-repair benchmarks.
+- **Private vs. public weights provenance:** Stage 0 CPT includes OEM manual "Description & Operation" theory prose (`charm_theory`) intended solely for private on-device weights. Any publicly distributed weights must exclude manual-derived text and any data pulled prior to `robots.txt` enforcement.
 
 ## 5. Results and export
 

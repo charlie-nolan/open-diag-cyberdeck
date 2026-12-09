@@ -2,7 +2,7 @@
 
 Everything here builds domain datasets, runs multi-stage LoRA/QLoRA fine-tuning (CPT → All-Modes SFT → Stratified On-Policy DPO → Checkpoint Blend), and exports `.rkllm` weights for the Orange Pi 5 (RK3588 NPU). The architecture goal is documented in [docs/FINETUNING_PIPELINE.md](../docs/FINETUNING_PIPELINE.md).
 
-> **Keep evaluation vehicles unseen:** Always pass the same `--holdout "make model year"` flag to `build_clean_cpt_corpus.py`, `build_diag_dataset.py`, and `build_multimode_dataset.py` so held-out test cars stay out of every stage.
+> **Keep evaluation data strictly unseen:** Pass the same `--holdout-threads holdout_threads.json` (and optional `--holdout "make model year"`) flag to `build_clean_cpt_corpus.py`, `build_diag_dataset.py`, and `build_multimode_dataset.py` so every `(make, thread_id)` benchmark thread stays out of Stage 0 CPT, Stage 1 SFT, Stage 2 DPO, `[ACROSS ALL CARS]` hints, and RKLLM calibration.
 
 ---
 
@@ -10,9 +10,9 @@ Everything here builds domain datasets, runs multi-stage LoRA/QLoRA fine-tuning 
 
 | Script / Notebook | Role | Typical command |
 |---|---|---|
-| `finetune/build_clean_cpt_corpus.py` | **Stage 0:** clean automotive CPT corpus (~15–30M tokens from confirmed threads, baked DTC cards, FSM operation prose, NHTSA TSBs/recalls, StackExchange ≥3, accepted YouTube walkthroughs) | `venv/bin/python finetune/build_clean_cpt_corpus.py --holdout "2005 honda civic"` |
-| `finetune/build_diag_dataset.py` | **Base SFT + Contrastive DPO:** multi-make Pass-1/Pass-2/`NEEDS MORE DATA`/Brainstorm dataset (`sft_deep.jsonl`, `sft_fast.jsonl`, `val_multimake.jsonl`, `dpo_*.jsonl`) | `venv/bin/python finetune/build_diag_dataset.py --teacher-api openai --teacher-url http://127.0.0.1:8080/v1 --teacher my-35b-teacher --holdout "2005 honda civic"` |
-| `finetune/build_multimode_dataset.py` | **All-Modes v2 SFT + RKLLM Calibration:** imports live app prompts/engines directly to generate `sft_deep_v2.jsonl`, `sft_fast_v2.jsonl`, and 512-case `calibration_prompts_v2.json` (`--smoke` for 2-row verification) | `venv/bin/python finetune/build_multimode_dataset.py --teacher-api openai --teacher-url http://127.0.0.1:8080/v1 --teacher my-35b-teacher --teacher-think-budget 768 --holdout "2005 honda civic"` |
+| `finetune/build_clean_cpt_corpus.py` | **Stage 0:** clean automotive CPT corpus (~15–30M tokens from confirmed threads, baked DTC cards, FSM operation prose, NHTSA TSBs/recalls, StackExchange ≥3, accepted YouTube walkthroughs) | `venv/bin/python finetune/build_clean_cpt_corpus.py --holdout-threads finetune/data/holdout_threads.json` |
+| `finetune/build_diag_dataset.py` | **Base SFT + Contrastive DPO:** multi-make Pass-1/Pass-2/`NEEDS MORE DATA`/Brainstorm dataset (`sft_deep.jsonl`, `sft_fast.jsonl`, `val_multimake.jsonl`, `dpo_*.jsonl`) | `venv/bin/python finetune/build_diag_dataset.py --teacher-api openai --teacher-url http://127.0.0.1:8080/v1 --teacher qwen4-35b-q4 --holdout "2005 honda civic"` |
+| `finetune/build_multimode_dataset.py` | **All-Modes v2 SFT + RKLLM Calibration:** imports live app prompts/engines directly using `Qwen4-35B-A3B` (`--thinking`) to generate `sft_deep_v2.jsonl`, `sft_fast_v2.jsonl`, and 512-case `calibration_prompts_v2.json` (`--smoke` for 2-row verification; `--extra-confirmed-suspects N` to top up outcome-verified Suspects rows) | `venv/bin/python finetune/build_multimode_dataset.py --teacher-api openai --teacher-url http://127.0.0.1:8080/v1 --teacher qwen4-35b-q4 --teacher-think-budget 768 --holdout-threads finetune/data/holdout_threads.json` |
 | `colab/cyberdeck_colab_multistage_finetune.ipynb` | **Colab A100/L4/H100 full pipeline:** Stage 0 CPT → Stage 1 SFT → Stage 2a Stratified Live On-Policy DPO → Stage 2b DPO → Stage 3 70/30 FP32 Soup Blend | Upload `sft_*_v2.jsonl`, `cpt_clean_automotive.jsonl.gz`, and `app/{faithfulness,wildcard_check,ui/prompts,workflow}.py` to `Cyberdeck_FineTune/data_v2/`, open in Colab, select GPU, **Run all** |
 | `finetune/train_sft_dpo.py` | Standalone local QLoRA SFT + DPO trainer | `python finetune/train_sft_dpo.py --base Qwen/Qwen3-4B-Instruct-2507 --name Qwen3-4B-Diag --primary-sft finetune/data/sft_deep_v2.jsonl --dpo-jsonl finetune/data/dpo_deep.jsonl` |
 | `finetune/collect_onpolicy_dpo.py` | Standalone stock-model on-policy DPO collector (`verdict` / `chat`) | `python finetune/collect_onpolicy_dpo.py --base <hf_dir> --sft-jsonl finetune/data/sft_deep.jsonl --dpo-out finetune/data/dpo_deep.jsonl --mode deep` |
@@ -57,8 +57,10 @@ The redesigned 8-screen GUI centers on **Screen 4 (`SUSPECTS`)**, while legacy o
 In `colab/cyberdeck_colab_multistage_finetune.ipynb`:
 - **`MIX_V1_DPO_PAIRS = False`** by default so stale v1 pairs are not blended into fresh v2 rollouts.
 - **No prompt truncation:** Prompts are checked against `MAX_LEN` (4096) with `p_len + 256 <= MAX_LEN` instead of truncating the front/back of long prompts.
-- **Stratified 180-probe allocation:** Reserves explicit quotas where small models struggle most (`40` `suspects_deck_4k`, `25` `suspects_rerank`, `15` `testdrive_suspects`, `15` `brainstorm_sim_fast`, `10` `brainstorm_multiturn_fast`, `18` debate, `18` wildcard, `14` short UI helpers, `25` remaining packs) with `max_new_tokens` capped at `1250` for Suspects (`550` otherwise).
-- **Live rollout gates (`rollout_failed`):** Enforces `EXPLAINS:` presence and active-DTC coverage (`workflow._explains`), ruled-out non-repeat across `ALREADY TESTED`, source tag validity, `faithfulness.check`, `wildcard_check.check`, `intake_summary` headers, and `common_issues` faithfulness.
+- **Stratified 190-probe allocation (outcome-keyed Suspects prioritized):** Reserves explicit quotas (`50` `suspects_deck_4k` sorted so `op_confirmed = 1` answer-keyed cases come first, `25` `suspects_rerank`, `15` `testdrive_suspects`, `15` `brainstorm_sim_fast`, `10` `brainstorm_multiturn_fast`, `18` debate, `18` wildcard, `14` short UI helpers, `25` remaining packs) with `max_new_tokens` capped at `1250` for Suspects (`550` otherwise).
+- **Live rollout gates (`rollout_failed`):** Enforces `EXPLAINS:` presence and active-DTC coverage (`workflow._explains`), ruled-out non-repeat across `ALREADY TESTED`, source tag validity, `faithfulness.check`, `wildcard_check.check`, `missed_gt_fix` (rejecting top-3 rollouts that miss a verified `op_confirmed` outcome when the chosen answer hit it), `intake_summary` headers, and `common_issues` faithfulness.
+
+> **Evaluation & weights provenance:** Before benchmarking v2, scrub all eval thread IDs via `--holdout-threads` and score the **4-way matrix (`stock 4B` ± RAG vs. `v2 4B` ± RAG)** on the converted `W8A8_G128` `.rkllm` on the Orange Pi 5 against `100+` confirmed repairs. Keep weights trained on manual-derived prose (`charm_theory`) private to your own device; public weight releases must omit manual text and any pre-`robots.txt` scrapes.
 
 ---
 
