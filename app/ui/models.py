@@ -36,11 +36,14 @@ class ThinkingDeepModel(OpenAICompatModel):
         effort = call.get("effort", self.default_effort)
         budget = int(call.get("think_budget", self.default_think_budget))
         est = int((len(prompt) + len(self.system_prompt or "")) / 3.2) + 256
-        n = max(512, min((max_new_tokens or self.max_new_tokens) + max(0, budget), self.CTX - est))
+        room = max(64, self.CTX - est)
+        n = min((max_new_tokens or self.max_new_tokens) + max(0, budget), room)
         old_opts = dict(self.options)
         self.template_extra = {"reasoning_effort": effort} if effort else {}
         if budget >= 0:
             self.options["reasoning_budget_tokens"] = budget
+        if call.get("seed") is not None:
+            self.options["seed"] = int(call["seed"])
         try:
             text = super().generate(prompt, on_token, keep_history=keep_history, max_new_tokens=n, temperature=t)
         finally:

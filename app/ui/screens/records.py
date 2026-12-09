@@ -15,7 +15,7 @@ from ui.workers import CaseContextWorker, DriveWorker, OBDWorker
 
 
 class RecordsScreen:
-    def _store_case(self):
+    def _store_case(self, keep_results=False):
         """Write Intake to the session. If the case changed, the chat starts over with the new case."""
         v = {"year": self.cmb_year.currentText(), "make": self.cmb_make.currentText(),
              "model": self.cmb_model.currentText(), "vin": self.in_vin.text().strip().upper(),
@@ -66,8 +66,23 @@ class RecordsScreen:
         core = self.session.case_summary(exclude=("wide_evidence", "suspect_results"))
         if core != getattr(self, "_last_core", None):
             self._last_core = core
-            self.session.set("final_verdict", "")
             self.chat_started = False
+            if not keep_results:
+                self.session.set("final_verdict", "")
+                self.session.set("suspects_json", "")
+                self.session.set("suspect_results", "")
+                self.session.set("suspects_first", "")
+                if hasattr(self, "suspects"):
+                    self.suspects = []
+                if hasattr(self, "_suspects_ctx"):
+                    self._suspects_ctx = (None, "")
+                self._suspects_round = None
+                if hasattr(self, "_reset_suspect_tabs"):
+                    self._reset_suspect_tabs()
+                if hasattr(self, "lbl_first"):
+                    self.lbl_first.hide()
+                if hasattr(self, "lbl_cover"):
+                    self.lbl_cover.hide()
         self.last_case = case
         self._file_visit()
         self._auto_wide()
@@ -231,7 +246,7 @@ class RecordsScreen:
         self.chat_started = False
         self.txt_intake.clear()
         self._say(self.txt_intake, f"[*] Visit from {started} loaded. Changes are saved to that visit.", T.MUTED)
-        self.last_case = self._store_case()
+        self.last_case = self._store_case(keep_results=True)
         self._show_past_visits(self._file_key(json.loads(self.session.get("vehicle_info") or "{}")))
 
     def act_read_obd(self):
@@ -252,7 +267,7 @@ class RecordsScreen:
                                                   self.b_obd.setText("READ CAR (codes + live data)")))
         self.obd_worker.start()
 
-    def _obd_done(self, codes, live):
+    def _obd_done(self, codes, live, record=True):
         """A scan replaces the codes with what the car has now (10-24: appending repeated them every
         read). Codes typed by hand are replaced too: the car's answer is the current state."""
         old = self.bub_dtcs.text().strip()
@@ -262,7 +277,8 @@ class RecordsScreen:
         if live:
             self.in_live.setText(live)
         self._say(self.txt_intake, f"[✓] Codes: {codes or 'none stored'} | {live}", T.AQUA)
-        self._record("read", codes=codes, live=live, source=self._live_source(live))
+        if record:
+            self._record("read", codes=codes, live=live, source=self._live_source(live))
 
     def act_test_drive(self):
         if self.drive_worker is not None:
@@ -367,7 +383,7 @@ class RecordsScreen:
         except OSError as e:
             self._drive_note(f"Drive file not written: {e}")
         self.drive_n += 1
-        self._obd_done(codes, live) if self.drive_n == 1 else self._drive_codes(codes, live)
+        self._obd_done(codes, live, record=False) if self.drive_n == 1 else self._drive_codes(codes, live)
         self.b_drive.setText(f"STOP TEST DRIVE ({self.drive_n} readings)")
         self._build_drive_log()
 
@@ -459,7 +475,7 @@ class RecordsScreen:
         self.chat_started = False
         self.txt_intake.clear()
         self._say(self.txt_intake, "[*] Last case loaded.", T.MUTED)
-        self.last_case = self._store_case()
+        self.last_case = self._store_case(keep_results=True)
 
     def act_new_case(self):
         if self._guard_active_drive():

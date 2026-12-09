@@ -42,13 +42,15 @@ def procedure_candidates(r, text, k=3, chars=12000):
             if (doc, parent) in seen:
                 continue
             seen.add((doc, parent))
+            esc = parent.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             with r._lock:
                 same_car = ("AND (NOT EXISTS (SELECT 1 FROM section_vehicle WHERE section_id=?1) OR id IN (SELECT "
                             "section_id FROM section_vehicle WHERE vehicle_id IN (SELECT vehicle_id FROM section_vehicle "
                             "WHERE section_id=?1))) ")
                 sibs = r.db.execute("SELECT id, path, page, body, images FROM section WHERE doc_id=?2 AND "
-                                    "(path=?3 OR path LIKE ?4 OR path LIKE ?5) " + same_car + "ORDER BY id LIMIT 40",
-                                    (sid, doc, parent, parent + " > %", parent + " — %")).fetchall()
+                                    "(path=?3 OR path LIKE ?4 ESCAPE '\\' OR path LIKE ?5 ESCAPE '\\') " + same_car +
+                                    "ORDER BY id LIMIT 40",
+                                    (sid, doc, parent, esc + " > %", esc + " — %")).fetchall()
             if not sibs:
                 continue
             body, figs, used = [], [], 0

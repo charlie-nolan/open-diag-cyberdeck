@@ -29,7 +29,12 @@ SIM = 0.80
 MIN_WORDS = 3
 _FAM = {}
 _LOCK = threading.RLock()
-_DBS = None
+_DBS = {}
+_GENERIC_FAMILY = frozenset(
+    "circuit sensor low high voltage input output control signal range performance malfunction "
+    "open short intermittent erratic bank system fault detected reserved by electrical stuck on "
+    "off too rich lean".split()
+)
 
 
 def generic_codes(codes):
@@ -48,8 +53,11 @@ def family(desc):
     """Words of a code's meaning without its numbers: 'Cylinder 3 Misfire Detected' -> {cylinder, misfire, detected}."""
     t = (desc or "").lower()
     t = re.sub(r"\b(cylinder|bank|sensor|circuit|solenoid|switch)\s*#?\s*\d+\b", r"\1", t)
-    t = re.sub(r"'[a-h]'|\b[a-h]\b(?=\s|$)|\d+", " ", t)
-    return frozenset(w for w in re.findall(r"[a-z]+", t) if len(w) > 1 and w not in ("or", "and", "the", "of", "with"))
+    t = re.sub(r"'[a-h]'|\b[a-h]\b(?=\s|$)|(?<![a-z])\d+", " ", t)
+    return frozenset(
+        w for w in re.findall(r"[a-z0-9]+", t)
+        if len(w) > 1 and not w.isdigit() and w not in ("or", "and", "the", "of", "with")
+    )
 
 
 def meaning(code, path=None):
@@ -70,10 +78,12 @@ def meaning(code, path=None):
 def _same(a, b):
     if not a or not b:
         return False
+    if a <= {"by", "reserved"} or b <= {"by", "reserved"}:
+        return False
     if a == b:
         return True
     small, big = (a, b) if len(a) <= len(b) else (b, a)
-    return len(small) >= MIN_WORDS and small <= big
+    return len(small) >= MIN_WORDS and small <= big and bool(small - _GENERIC_FAMILY)
 
 
 def _families(path):
@@ -98,10 +108,13 @@ def _families(path):
 
 
 def make_dbs(kb_dir):
-    """Make DBs that carry community tables: [(make, path)]. Cached per process."""
+    """Make DBs that carry community tables: [(make, path)]. Cached per process and kb_dir."""
     global _DBS
+    key = os.path.abspath(kb_dir or "")
     with _LOCK:
-        if _DBS is None:
+        if not isinstance(_DBS, dict):
+            _DBS = {}
+        if key not in _DBS:
             out = []
             for p in sorted(glob.glob(os.path.join(kb_dir, "*.db"))):
                 name = os.path.basename(p)[:-3]
@@ -115,8 +128,8 @@ def make_dbs(kb_dir):
                     ok = None
                 if ok:
                     out.append((name.replace("_", " ").title(), p))
-            _DBS = out
-        return _DBS
+            _DBS[key] = out
+        return _DBS[key]
 
 
 def case_meanings(codes, own_db=None):
@@ -294,10 +307,10 @@ def block(kb_dir, codes=(), text="", embed=None, car_model=None, car_year=None, 
     cm = case_meanings(codes, own_db)
     what = "; ".join(f"{k} ({d.lower()})" if d else k for k, d, _ in cm) if cm else "these symptoms and readings"
     if compact:
-        lines = [f"[ACROSS ALL CARS: background only. What owners of every make confirmed fixed {what}. This car's own "
+        lines = [f"[ACROSS ALL CARS: background only. What owners of every make reported fixed for {what} (confirmed counts shown per line). This car's own "
                  "manual and readings win where they speak; never a spec, step or part number.]"]
     else:
-        lines = [f"[ACROSS ALL CARS: BACKGROUND KNOWLEDGE ONLY. What owners of every make confirmed fixed {what}, matched "
+        lines = [f"[ACROSS ALL CARS: BACKGROUND KNOWLEDGE ONLY. What owners of every make reported fixed for {what} (confirmed counts shown per line), matched "
                  "by the code's meaning, not its number. This is general mechanics and troubleshooting experience about how "
                  "this fault behaves on cars in general, like a master tech's memory of other jobs. Where this car's own "
                  "manual, cards, reports or readings point elsewhere, they win. Where they are silent, a mechanism argued "

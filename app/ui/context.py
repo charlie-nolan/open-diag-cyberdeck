@@ -103,6 +103,7 @@ def fsm_hits(r, text, k=3, chars=900):
     if not all(hasattr(r, a) for a in ("search_ids", "_row", "_fmt", "db")) or not os.path.isfile(kb):
         return [(h, []) for h in r.search_fsm(text, k=k, chars=chars)]
     img_dir = os.path.join(os.path.dirname(kb), "images")
+    lock = getattr(r, "_lock", None)
     out, seen = [], set()
     for sid in r.search_ids(text, k * 3):
         row = r._row(sid)
@@ -114,7 +115,11 @@ def fsm_hits(r, text, k=3, chars=900):
             continue
         seen.add(base)
         figs = []
-        meta = r.db.execute("SELECT doc_id, images FROM section WHERE id=?", (sid,)).fetchone()
+        if lock is not None:
+            with lock:
+                meta = r.db.execute("SELECT doc_id, images FROM section WHERE id=?", (sid,)).fetchone()
+        else:
+            meta = r.db.execute("SELECT doc_id, images FROM section WHERE id=?", (sid,)).fetchone()
         if meta and meta[1]:
             try:
                 figs = []
@@ -199,10 +204,16 @@ def confirmed_fixes(r, text, k=3, chars=400):
     text first. Every make DB has them (make_full step e). [] when none or on any error."""
     try:
         ids = r.knowledge_ids(text, k=k * 4, kinds=["forum_fix"])
+        lock = getattr(r, "_lock", None)
         out = []
         for i in ids:
-            row = r.db.execute("SELECT model, year_min, title, body, url, confirmed FROM knowledge WHERE id=?",
-                               (i,)).fetchone()
+            if lock is not None:
+                with lock:
+                    row = r.db.execute("SELECT model, year_min, title, body, url, confirmed FROM knowledge WHERE id=?",
+                                       (i,)).fetchone()
+            else:
+                row = r.db.execute("SELECT model, year_min, title, body, url, confirmed FROM knowledge WHERE id=?",
+                                   (i,)).fetchone()
             if not row or not row[5]:
                 continue
             model, yr, title, body, url, _ = row
@@ -293,7 +304,7 @@ def _extract_active_dtcs(text):
     return list(dict.fromkeys(c.upper() for c in re.findall(r"\b[PBCU]\d{4}\b", "\n".join(cleaned), re.I)))
 
 
-def case_context(r, text, budget=2500, scraped=True, verified_only=False, dtcs=None, live=""):
+def case_context(r, text, budget=2500, scraped=True, verified_only=False, dtcs=None, live="", include_cross=True):
     """Manual text for a case, manual first (10-19). Each code's diagnostic procedure comes from
     procedures.py as whole numbered steps (the old cut kept ~600-1500 chars of a 3-18k step table, so the
     models never saw a step), with the steps that only ask which codes are set answered from the case.
@@ -302,6 +313,7 @@ def case_context(r, text, budget=2500, scraped=True, verified_only=False, dtcs=N
     everything not from a manual (cards, TSB/complaint/forum snippets). verified_only=True keeps the manual first
     and adds only fixes owners confirmed (the card's causes, extracted community fixes), not the unchecked
     threads: chat uses that since 11-01 (it dismissed real ideas for not being on the tree)."""
+    want_cross = include_cross and "[ACROSS ALL CARS" not in (text or "")
     if dtcs is not None:
         codes = list(dict.fromkeys(c.upper() for c in dtcs if re.fullmatch(r"[PBCU]\d{4}", (c or "").strip(), re.I)))
     else:
@@ -309,7 +321,7 @@ def case_context(r, text, budget=2500, scraped=True, verified_only=False, dtcs=N
     if not codes or not hasattr(r, "card") or not getattr(r, "db", None):
         if scraped or not hasattr(r, "search_fsm"):
             comm = community_block(r, text, [], budget // 6, raw=not verified_only) if scraped else ""
-            wide = cross_block(r, codes, text, budget // 6, live) if scraped else ""
+            wide = cross_block(r, codes, text, budget // 6, live) if (scraped and want_cross) else ""
             comm = "\n\n".join(x for x in (wide, comm) if x)
             if verified_only and hasattr(r, "search_fsm"):
                 manual = _fit("\n\n".join(r.search_fsm(text, k=2)), max(0, budget - len(comm)))
@@ -353,7 +365,7 @@ def case_context(r, text, budget=2500, scraped=True, verified_only=False, dtcs=N
     parts = [x for x in [head] + defs + blocks + cards + pages if x]
     comm = (community_block(r, query, codes, budget // 6, raw=not verified_only)
             if scraped else "")
-    wide = cross_block(r, codes, text, budget // 6, live) if scraped else ""
+    wide = cross_block(r, codes, text, budget // 6, live) if (scraped and want_cross) else ""
     if wide:
         comm = "\n\n".join(x for x in (wide, comm) if x)
     out, used = [], len(comm)

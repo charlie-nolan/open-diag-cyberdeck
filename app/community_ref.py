@@ -22,6 +22,7 @@ NOTE = "Community reports (Reddit/forums): they suggest what to test; the manual
 DTC_RE = re.compile(r"\b[PCBU][0-3][0-9A-F]{3}\b", re.I)
 
 _CONN_CACHE = {}
+_LOCAL = threading.local()
 _CONN_LOCK = threading.RLock()
 _VEC_LOADED = set()
 _ANN_READY = {}
@@ -29,12 +30,21 @@ _ANN_READY = {}
 
 def _close_conn(c):
     cid = id(c)
-    _VEC_LOADED.discard(cid)
-    _ANN_READY.pop(cid, None)
+    with _CONN_LOCK:
+        _VEC_LOADED.discard(cid)
+        _ANN_READY.pop(cid, None)
     try:
         c.close()
     except sqlite3.Error:
         pass
+
+
+def _thread_cache():
+    cache = getattr(_LOCAL, "conns", None)
+    if cache is None:
+        cache = {}
+        _LOCAL.conns = cache
+    return cache
 
 
 def _tune_ro(c):
@@ -54,20 +64,20 @@ def _open(db):
         mtime = os.path.getmtime(p)
     except OSError:
         mtime = 0
-    with _CONN_LOCK:
-        hit = _CONN_CACHE.get(p)
-        if hit and hit[0] == mtime:
-            return hit[1], p
-        if hit:
-            _close_conn(hit[1])
-            _CONN_CACHE.pop(p, None)
-        if len(_CONN_CACHE) >= 4:
-            old_k = next(iter(_CONN_CACHE))
-            _close_conn(_CONN_CACHE.pop(old_k)[1])
-        c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, check_same_thread=False)
-        _tune_ro(c)
-        _CONN_CACHE[p] = (mtime, c)
-        return c, p
+    cache = _thread_cache()
+    hit = cache.get(p)
+    if hit and hit[0] == mtime:
+        return hit[1], p
+    if hit:
+        _close_conn(hit[1])
+        cache.pop(p, None)
+    if len(cache) >= 8:
+        old_k = next(iter(cache))
+        _close_conn(cache.pop(old_k)[1])
+    c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, check_same_thread=False)
+    _tune_ro(c)
+    cache[p] = (mtime, c)
+    return c, p
 
 
 def _ensure_vec(c, db_path=None):
@@ -169,7 +179,7 @@ def _yt_jump(url, t_sec):
     return f"{url}{sep}t={int(t_sec)}"
 
 
-def community(db, code=None, text=None, model=None, year=None, engine=None, embed=None, years_window=2, top=8):
+def community(db, code=None, text=None, model=None, year=None, engine=None, embed=None, years_window=2, top=8, exclude_threads=()):
     c, db_path = _open(db)
     if not _has(c, "comm_thread"):
         return {"threads": 0, "causes": [], "tests": [], "chains": [], "videos": [], "note": "no community data for this make"}
@@ -177,6 +187,9 @@ def community(db, code=None, text=None, model=None, year=None, engine=None, embe
         m = DTC_RE.search(text)
         code = m.group(0).upper() if m else None
     ids = thread_ids(c, code, text, embed, db_path=db_path)
+    if exclude_threads:
+        skip = {int(t) for t in exclude_threads if t is not None}
+        ids = [i for i in ids if i not in skip]
     if not ids:
         return {"threads": 0, "causes": [], "tests": [], "chains": [], "videos": [], "note": NOTE}
     q = ",".join("?" * len(ids))

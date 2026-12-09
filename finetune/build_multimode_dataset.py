@@ -1720,9 +1720,12 @@ def build_testdrive_telemetry_pack(teacher, rng, target_suspects=60, target_deep
     return deep_out, fast_out
 
 
-def _owner_tests_text(db_path, model, year, codes, syms, cap=800):
+def _owner_tests_text(db_path, model, year, codes, syms, cap=800, exclude_threads=()):
     try:
-        c = community_ref.community(db_path, code=codes[0] if codes else None, text=syms, model=model, year=year, embed=None, top=4)
+        c = community_ref.community(
+            db_path, code=codes[0] if codes else None, text=syms, model=model, year=year,
+            embed=None, top=4, exclude_threads=exclude_threads,
+        )
     except Exception:
         return ""
     lines = ["[OWNER TESTS: what owners did to find the fault; each line says whose car and gives its link]"]
@@ -1789,7 +1792,8 @@ def _prepare_workflow_case(c, rng, want_dc=False):
     )
     case_full = f"{case_no_wide}\n{wide}" if wide else case_no_wide
     kb_ctx = safe_kb_ctx(make_slug, f"{c['year']} {mod_clean}", c["codes"], c["symptoms"], budget=1800)
-    ot_txt = _owner_tests_text(dbp, mod_clean, c["year"], c["codes"], c["symptoms"], cap=700)
+    ot_excl = ({int(tid)} if tid is not None else set()) | {htid for hmk, htid in HOLDOUT_THREADS if hmk == make_slug}
+    ot_txt = _owner_tests_text(dbp, mod_clean, c["year"], c["codes"], c["symptoms"], cap=700, exclude_threads=ot_excl)
     ctx = W.neutral_headers("\n\n".join(x for x in (kb_ctx, ot_txt) if x))
     if not ctx and not wide:
         return None
@@ -2121,7 +2125,8 @@ def build_brainstorm_sim_pack(teacher, rng, target_single=110, target_multiturn=
         wide = _wide_for_case(make_slug, mod_clean, c["year"], c["codes"], c["symptoms"], telem=telem, exclude_tid=tid, cap=1200) if use_wide else ""
         case_full = f"{case_no_wide}\n{wide}" if wide else case_no_wide
         kb_ctx = safe_kb_ctx(make_slug, f"{c['year']} {mod_clean}", c["codes"], c["symptoms"], budget=1800)
-        ot_txt = _owner_tests_text(dbp, mod_clean, c["year"], c["codes"], c["symptoms"], cap=600)
+        ot_excl = ({int(tid)} if tid is not None else set()) | {htid for hmk, htid in HOLDOUT_THREADS if hmk == make_slug}
+        ot_txt = _owner_tests_text(dbp, mod_clean, c["year"], c["codes"], c["symptoms"], cap=600, exclude_threads=ot_excl)
         ctx = W.neutral_headers("\n\n".join(x for x in (kb_ctx, ot_txt) if x))
         if not ctx and not wide:
             continue

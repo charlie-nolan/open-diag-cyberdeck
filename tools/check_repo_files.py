@@ -9,7 +9,7 @@ BLOCKED_EXT = {".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".mdb", ".lmd
                ".smr-d", ".jsonl", ".parquet", ".npy", ".npz", ".safetensors", ".gguf", ".rkllm", ".rknn", ".onnx",
                ".pt", ".pth", ".ckpt"}
 BLOCKED_DIRS = ("kb/lora/", "kb/images/", "kb/community/", "kb/telemetry/", "test_batch_out/", "raw/", "logs/",
-                "cache/", "records/", "drives/", "models/")
+                "cache/", "records/", "drives/", "models/", "business/deck_packets/")
 MAX_BYTES = 10 * 1024 * 1024
 
 

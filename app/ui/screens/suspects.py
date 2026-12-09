@@ -61,15 +61,16 @@ class SuspectCtxWorker(QThread):
     the owner tests."""
     result = pyqtSignal(str)
 
-    def __init__(self, retriever, text, budget, codes, live):
+    def __init__(self, retriever, text, budget, codes, live, include_cross=True):
         super().__init__()
         self.retriever, self.text, self.budget, self.codes, self.live = retriever, text, budget, codes, live
+        self.include_cross = include_cross
 
     def run(self):
         ctx = ""
         try:
             ctx = case_context(self.retriever, self.text, budget=self.budget, scraped=True, dtcs=self.codes,
-                               live=self.live)
+                               live=self.live, include_cross=self.include_cross)
             tests = owner_tests_block(self.retriever, self.text, self.codes, self.budget // 4)
             ctx = workflow.neutral_headers("\n\n".join(x for x in (ctx, tests) if x))
         except Exception as e:
@@ -230,11 +231,12 @@ class SuspectsScreen:
             self._suspects_round = {"case": case, "prompt": prompt, "model": self.mgr.label("deep")}
             self._say(self.txt_suspects, "[*] Ranking the suspects (the model's working shows here as it writes)...",
                       T.MUTED)
-            if CFG.get("suspects_effort") or CFG.get("suspects_think_budget") is not None:
+            if CFG.get("suspects_effort") or CFG.get("suspects_think_budget") is not None or CFG.get("suspects_seed", 42) is not None:
                 from ui.models import ThinkingDeepModel
                 ThinkingDeepModel.NEXT_CALL = {
                     "effort": CFG.get("suspects_effort", "low"),
                     "think_budget": int(CFG.get("suspects_think_budget", 1536)),
+                    "seed": int(CFG.get("suspects_seed", 42)),
                 }
             self._run("deep", prompt, self.txt_suspects, self._suspects_done, temperature=0.0,
                       max_new_tokens=3000 if on_pc else 1300, check=False)
@@ -248,7 +250,8 @@ class SuspectsScreen:
             self._suspects_ctx = (key, ctx)
             go(ctx)
         w = SuspectCtxWorker(self.retriever, q_text, int(6000 * ctx_factor()), active_dtcs,
-                             self.session.get("telemetry") or "")
+                             self.session.get("telemetry") or "",
+                             include_cross=not bool(self.session.get("wide_evidence")))
         self.lookups = [x for x in getattr(self, "lookups", []) if x.isRunning()] + [w]
         self.lbl_llm.setText("GATHERING EVIDENCE...")
         self.lbl_llm.setStyleSheet(BUSY)
@@ -256,10 +259,10 @@ class SuspectsScreen:
         w.start()
 
     def _suspects_done(self, text):
-        if "[LLM error" in text or text.strip() == "[stopped]":
-            return
         from ui.models import ThinkingDeepModel
         ThinkingDeepModel.NEXT_CALL = {}
+        if "[LLM error" in text or text.strip() == "[stopped]":
+            return
         found = workflow.parse_suspects(text)
         whole = [x for x in found if x.get("REPAIR")]
         cut = len(found) - len(whole)
@@ -277,8 +280,9 @@ class SuspectsScreen:
                     ThinkingDeepModel.NEXT_CALL = {
                         "effort": CFG.get("suspects_effort", "low"),
                         "think_budget": min(1024, int(CFG.get("suspects_think_budget", 1536))),
+                        "seed": int(CFG.get("suspects_seed", 42)),
                     }
-                self._run("deep" if use_deep else "fast", self._suspects_given, self.txt_suspects,
+                self._run("deep", self._suspects_given, self.txt_suspects,
                           self._suspects_done, temperature=0.0, max_new_tokens=3000 if on_pc else 1300, check=False)
 
             self._after_thread(w, retry)

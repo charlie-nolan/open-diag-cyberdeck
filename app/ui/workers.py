@@ -282,7 +282,17 @@ class OBDWorker(QThread):
         self.protocol = conn.protocol_name() or ""
         vin_make = self._identify(conn)
         dtcs = conn.query(obd.commands.GET_DTC).value or []
-        codes = ", ".join(c for c, _ in dtcs)
+        stored = [c for c, _ in dtcs if c]
+        seen_c = set(stored)
+        pending = []
+        try:
+            cmd_p = getattr(obd.commands, "GET_CURRENT_DTC", None)
+            if cmd_p is not None:
+                p_val = conn.query(cmd_p, force=True).value or []
+                pending = [f"{c} (pending)" for c, _ in p_val if c and c not in seen_c]
+        except Exception:
+            pending = []
+        codes = ", ".join(stored + pending)
         got = obd_all.read_all(conn)
         self._seen_obd(conn, got)
         self.note.emit(f"EX: car offers {len(got['supported'])} PIDs: {' '.join(got['supported'])}"

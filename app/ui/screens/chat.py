@@ -13,6 +13,23 @@ from ui.context import PAGE, focus_specs, fsm_hits, squeeze
 from ui.workers import ChartWorker, WideWorker
 
 
+_QUESTION_START = re.compile(
+    r"^(?:should|could|would|can|do|does|did|will|is|are|was|were|what|why|how|where|when|which)\b",
+    re.I,
+)
+
+
+def declarative_notes(msg):
+    """Keep only non-question sentences from a chat turn so questions never get logged as repairs."""
+    kept = []
+    for s in re.split(r"(?<=[.!?])\s+|\n+", " ".join((msg or "").split())):
+        s = s.strip()
+        if not s or s.endswith("?") or _QUESTION_START.match(s):
+            continue
+        kept.append(s)
+    return " ".join(kept)
+
+
 class ChatScreen:
     def _chat_view(self):
         w = QWidget()
@@ -67,9 +84,8 @@ class ChatScreen:
     CHAT_NOTES_MAX = 4000
 
     def _note_chat(self, msg):
-        """Everything the mechanic types in chat goes on the case's notes list (filed with the visit), so Final
-        Diagnosis sees what he replaced, checked and suspects. He can edit the list on the Final Diagnosis screen."""
-        line = " ".join(msg.split())
+        """Log declarative mechanic statements on the case's notes list (skipping questions)."""
+        line = declarative_notes(msg)
         if not line:
             return
         notes = (self.session.get("chat_notes") or "") + "\n- " + line

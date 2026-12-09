@@ -42,25 +42,36 @@ def _named_in(part, text):
 
 
 _NEG = {"no", "never", "not", "without", "nor"}
+_NEW_SYMPTOM = re.compile(
+    r"\bnew\s+(?:misfire|code|dtc|symptom|noise|leak|issue|problem|fault|clunk|rattle|vibration|"
+    r"check\s+engine|cel|warning|light)\b",
+    re.I,
+)
 
 
 def _replaced_in(part, text, window=6):
     """The history sentence that says this part was replaced/fitted: the replace word within `window` words of
     every word of the part's name, and no "no / never / not" earlier in the clause ("No record of the timing belt ever
-    being replaced" is not a replacement). '' when none."""
+    being replaced" is not a replacement). Questions ending in '?' and phrases like 'new misfire' are ignored."""
     pw = set(_words(part)) - {"the", "and", "for", "with", "assembly", "kit"}
     if not pw:
         return ""
-    for sent in re.split(r"[.;,\n]", text or ""):
-        toks = re.findall(r"[a-z0-9]{2,}", sent.lower())
-        for i, t in enumerate(toks):
-            if not _REPLACED.fullmatch(t):
-                continue
-            if _NEG & set(toks[:i]):
-                continue
-            near = set(toks[max(0, i - window):i + window + 1])
-            if pw <= near:
-                return sent.strip()
+    for sent in re.split(r"(?<=[.?!;\n])\s+", text or ""):
+        s_clean = sent.strip()
+        if not s_clean or s_clean.endswith("?"):
+            continue
+        for clause in re.split(r",|\b(?:and|but|so|then)\b", s_clean, flags=re.I):
+            toks = re.findall(r"[a-z0-9]{2,}", clause.lower())
+            for i, t in enumerate(toks):
+                if not _REPLACED.fullmatch(t):
+                    continue
+                if t == "new" and _NEW_SYMPTOM.match(" ".join(toks[i:i + 3])):
+                    continue
+                if _NEG & set(toks[:i]):
+                    continue
+                near = set(toks[max(0, i - window):i + window + 1])
+                if pw <= near:
+                    return s_clean
     return ""
 
 
