@@ -14,7 +14,9 @@ from ui.workers import ChartWorker, WideWorker
 
 
 _QUESTION_START = re.compile(
-    r"^(?:should|could|would|can|do|does|did|will|is|are|was|were|what|why|how|where|when|which)\b",
+    r"^(?:(?:should|could|would|can|will|do)\s+(?:i|you|we|it|this|that|there|the|a|an)\b"
+    r"|(?:does|is|are)\s+(?:it|this|that|there|the|a|an|my)\b"
+    r"|(?:why|how)\s+(?:is|are|was|were|do|does|did|can|could|should|would|to)\b)",
     re.I,
 )
 

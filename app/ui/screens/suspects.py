@@ -231,13 +231,16 @@ class SuspectsScreen:
             self._suspects_round = {"case": case, "prompt": prompt, "model": self.mgr.label("deep")}
             self._say(self.txt_suspects, "[*] Ranking the suspects (the model's working shows here as it writes)...",
                       T.MUTED)
-            if CFG.get("suspects_effort") or CFG.get("suspects_think_budget") is not None or CFG.get("suspects_seed", 42) is not None:
+            nc = {}
+            if CFG.get("suspects_effort"):
+                nc["effort"] = CFG["suspects_effort"]
+            if CFG.get("suspects_think_budget") is not None:
+                nc["think_budget"] = int(CFG["suspects_think_budget"])
+            if CFG.get("suspects_seed", 42) is not None:
+                nc["seed"] = int(CFG.get("suspects_seed", 42))
+            if nc:
                 from ui.models import ThinkingDeepModel
-                ThinkingDeepModel.NEXT_CALL = {
-                    "effort": CFG.get("suspects_effort", "low"),
-                    "think_budget": int(CFG.get("suspects_think_budget", 1536)),
-                    "seed": int(CFG.get("suspects_seed", 42)),
-                }
+                ThinkingDeepModel.NEXT_CALL = nc
             self._run("deep", prompt, self.txt_suspects, self._suspects_done, temperature=0.0,
                       max_new_tokens=3000 if on_pc else 1300, check=False)
 
@@ -277,11 +280,12 @@ class SuspectsScreen:
 
             def retry():
                 if use_deep:
-                    ThinkingDeepModel.NEXT_CALL = {
-                        "effort": CFG.get("suspects_effort", "low"),
-                        "think_budget": min(1024, int(CFG.get("suspects_think_budget", 1536))),
-                        "seed": int(CFG.get("suspects_seed", 42)),
-                    }
+                    nc = {"think_budget": min(1024, int(CFG.get("suspects_think_budget", 1536)))}
+                    if CFG.get("suspects_effort"):
+                        nc["effort"] = CFG["suspects_effort"]
+                    if CFG.get("suspects_seed", 42) is not None:
+                        nc["seed"] = int(CFG.get("suspects_seed", 42))
+                    ThinkingDeepModel.NEXT_CALL = nc
                 self._run("deep", self._suspects_given, self.txt_suspects,
                           self._suspects_done, temperature=0.0, max_new_tokens=3000 if on_pc else 1300, check=False)
 

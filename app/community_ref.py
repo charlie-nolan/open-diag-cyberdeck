@@ -24,15 +24,9 @@ DTC_RE = re.compile(r"\b[PCBU][0-3][0-9A-F]{3}\b", re.I)
 _CONN_CACHE = {}
 _LOCAL = threading.local()
 _CONN_LOCK = threading.RLock()
-_VEC_LOADED = set()
-_ANN_READY = {}
 
 
 def _close_conn(c):
-    cid = id(c)
-    with _CONN_LOCK:
-        _VEC_LOADED.discard(cid)
-        _ANN_READY.pop(cid, None)
     try:
         c.close()
     except sqlite3.Error:
@@ -45,6 +39,18 @@ def _thread_cache():
         cache = {}
         _LOCAL.conns = cache
     return cache
+
+
+def _cached_entry(c, db_path=None):
+    cache = _thread_cache()
+    if db_path:
+        hit = cache.get(db_path)
+        if hit and hit["conn"] is c:
+            return hit
+    for hit in cache.values():
+        if hit["conn"] is c:
+            return hit
+    return None
 
 
 def _tune_ro(c):
@@ -66,48 +72,70 @@ def _open(db):
         mtime = 0
     cache = _thread_cache()
     hit = cache.get(p)
-    if hit and hit[0] == mtime:
-        return hit[1], p
+    if hit and hit["mtime"] == mtime:
+        return hit["conn"], p
     if hit:
-        _close_conn(hit[1])
+        _close_conn(hit["conn"])
         cache.pop(p, None)
     if len(cache) >= 8:
         old_k = next(iter(cache))
-        _close_conn(cache.pop(old_k)[1])
+        _close_conn(cache.pop(old_k)["conn"])
     c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, check_same_thread=False)
     _tune_ro(c)
-    cache[p] = (mtime, c)
+    cache[p] = {"mtime": mtime, "conn": c, "vec": False, "ann": None}
     return c, p
 
 
 def _ensure_vec(c, db_path=None):
-    cid = id(c)
-    if cid not in _VEC_LOADED:
+    entry = _cached_entry(c, db_path)
+    if entry is not None:
+        vec_loaded = entry["vec"]
+    else:
+        try:
+            c.execute("SELECT vec_version()").fetchone()
+            vec_loaded = True
+        except sqlite3.Error:
+            vec_loaded = False
+    if not vec_loaded:
         import sqlite_vec
         c.enable_load_extension(True)
         sqlite_vec.load(c)
         c.enable_load_extension(False)
-        _VEC_LOADED.add(cid)
-    if cid not in _ANN_READY:
-        _ANN_READY[cid] = False
+        if entry is not None:
+            entry["vec"] = True
+    if entry is not None and entry["ann"] is not None:
+        return entry["ann"]
+    ready = False
+    attached = False
+    try:
+        rows = c.execute("PRAGMA database_list").fetchall()
+        attached = any(r[1] == "comm_ann" for r in rows)
         if not db_path:
+            db_path = next((r[2] for r in rows if r[1] == "main" and r[2]), None)
+    except sqlite3.Error:
+        db_path = None
+    if attached:
+        try:
+            if c.execute("SELECT 1 FROM comm_ann.sqlite_master WHERE name='comm_doc_vec_bin'").fetchone():
+                n_bin = c.execute("SELECT count(*) FROM comm_ann.comm_doc_vec_bin_rowids").fetchone()[0]
+                n = c.execute("SELECT count(*) FROM comm_doc_vec_rowids").fetchone()[0]
+                ready = (n_bin == n)
+        except sqlite3.Error:
+            pass
+    elif db_path:
+        ann_p = os.path.splitext(db_path)[0] + ".ann.db"
+        if os.path.isfile(ann_p):
             try:
-                rows = c.execute("PRAGMA database_list").fetchall()
-                db_path = next((r[2] for r in rows if r[1] == "main" and r[2]), None)
+                c.execute("ATTACH DATABASE ? AS comm_ann", (f"file:{ann_p}?mode=ro",))
+                if c.execute("SELECT 1 FROM comm_ann.sqlite_master WHERE name='comm_doc_vec_bin'").fetchone():
+                    n_bin = c.execute("SELECT count(*) FROM comm_ann.comm_doc_vec_bin_rowids").fetchone()[0]
+                    n = c.execute("SELECT count(*) FROM comm_doc_vec_rowids").fetchone()[0]
+                    ready = (n_bin == n)
             except sqlite3.Error:
-                db_path = None
-        if db_path:
-            ann_p = os.path.splitext(db_path)[0] + ".ann.db"
-            if os.path.isfile(ann_p):
-                try:
-                    c.execute("ATTACH DATABASE ? AS comm_ann", (f"file:{ann_p}?mode=ro",))
-                    if c.execute("SELECT 1 FROM comm_ann.sqlite_master WHERE name='comm_doc_vec_bin'").fetchone():
-                        n_bin = c.execute("SELECT count(*) FROM comm_ann.comm_doc_vec_bin_rowids").fetchone()[0]
-                        n = c.execute("SELECT count(*) FROM comm_doc_vec_rowids").fetchone()[0]
-                        _ANN_READY[cid] = (n_bin == n)
-                except sqlite3.Error:
-                    pass
-    return _ANN_READY[cid]
+                pass
+    if entry is not None:
+        entry["ann"] = ready
+    return ready
 
 
 def _has(c, name):

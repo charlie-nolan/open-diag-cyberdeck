@@ -1,4 +1,5 @@
 """Regression tests for concurrency, cross-make matching, chat notes, and prompt hygiene fixes."""
+import importlib.util
 import os
 import sqlite3
 import sys
@@ -76,6 +77,8 @@ class TestAuditRegressions(unittest.TestCase):
         )
 
     def test_community_ref_per_thread_and_exclude(self):
+        self.assertFalse(hasattr(community_ref, "_VEC_LOADED"))
+        self.assertFalse(hasattr(community_ref, "_ANN_READY"))
         with tempfile.TemporaryDirectory() as td:
             dbs = []
             for i in range(10):
@@ -87,11 +90,26 @@ class TestAuditRegressions(unittest.TestCase):
             self.assertEqual(res["threads"], 1)
             self.assertEqual([c["cause"] for c in res["causes"]], ["plugs"])
 
-            c_main, _ = community_ref._open(dbs[0])
+            c_main, p_main = community_ref._open(dbs[0])
+            entry_main = community_ref._cached_entry(c_main, p_main)
+            self.assertIsNotNone(entry_main)
+            self.assertFalse(entry_main["vec"])
+            self.assertIsNone(entry_main["ann"])
+
             errs = []
+            worker_state = {}
 
             def worker():
                 try:
+                    c0, p0 = community_ref._open(dbs[0])
+                    e0 = community_ref._cached_entry(c0, p0)
+                    worker_state["vec_before"] = e0["vec"]
+                    e0["vec"] = True
+                    e0["ann"] = True
+                    if importlib.util.find_spec("sqlite_vec") is not None:
+                        c1, p1 = community_ref._open(dbs[1])
+                        community_ref._ensure_vec(c1, p1)
+                        worker_state["v1"] = c1.execute("SELECT vec_version()").fetchone()[0]
                     for p in dbs[1:]:
                         community_ref._open(p)
                 except Exception as exc:
@@ -101,6 +119,34 @@ class TestAuditRegressions(unittest.TestCase):
             t.start()
             t.join()
             self.assertEqual(errs, [])
+            self.assertEqual(worker_state.get("vec_before"), False)
+            self.assertFalse(entry_main["vec"])
+            self.assertIsNone(entry_main["ann"])
+
+            second_state = {}
+
+            def worker2():
+                try:
+                    c0, p0 = community_ref._open(dbs[0])
+                    e0 = community_ref._cached_entry(c0, p0)
+                    second_state["vec"] = e0["vec"]
+                    second_state["ann"] = e0["ann"]
+                    if importlib.util.find_spec("sqlite_vec") is not None:
+                        community_ref._ensure_vec(c0, p0)
+                        second_state["v0"] = c0.execute("SELECT vec_version()").fetchone()[0]
+                except Exception as exc:
+                    errs.append(exc)
+
+            t2 = threading.Thread(target=worker2)
+            t2.start()
+            t2.join()
+            self.assertEqual(errs, [])
+            self.assertFalse(second_state.get("vec"))
+            self.assertIsNone(second_state.get("ann"))
+            if importlib.util.find_spec("sqlite_vec") is not None:
+                self.assertTrue(worker_state.get("v1"))
+                self.assertTrue(second_state.get("v0"))
+
             rows = c_main.execute("SELECT id FROM comm_thread ORDER BY id").fetchall()
             self.assertEqual(rows, [(1,), (2,)])
 
@@ -136,7 +182,20 @@ class TestAuditRegressions(unittest.TestCase):
         out = ui_chat.declarative_notes("Replaced the spark plugs yesterday. Should I replace the coil? Could it be a vacuum leak?")
         self.assertEqual(out, "Replaced the spark plugs yesterday.")
         self.assertEqual(ui_chat.declarative_notes("Should I replace the MAF sensor?"), "")
+        self.assertEqual(ui_chat.declarative_notes("Should I replace the coil"), "")
         self.assertEqual(ui_chat.declarative_notes("How do I test the EGR valve"), "")
+        self.assertEqual(
+            ui_chat.declarative_notes("When I swapped coils 3 and 4 the misfire followed."),
+            "When I swapped coils 3 and 4 the misfire followed.",
+        )
+        self.assertEqual(
+            ui_chat.declarative_notes("Where the vacuum hose meets the manifold there is a crack."),
+            "Where the vacuum hose meets the manifold there is a crack.",
+        )
+        self.assertEqual(
+            ui_chat.declarative_notes("Did a compression test, 150 psi on all 4."),
+            "Did a compression test, 150 psi on all 4.",
+        )
 
     @unittest.skipIf(ui_models is None, "PyQt6 UI modules not installed")
     def test_thinking_deep_model_seed_and_context_clamp(self):
