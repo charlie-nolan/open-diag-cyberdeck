@@ -436,6 +436,13 @@ class VerdictScreen:
         if notes:
             self._say(self.txt_verdict, "[answer check] " + "\n  • ".join([""] + notes).strip(), T.PYCHECK)
         _, issues = self.parse_verdict(text)
+        if PS is not None:
+            plan_rows = self.show_plan_parts(issues)
+            if plan_rows:
+                got = sum(1 for r in plan_rows if r["part_number"])
+                self._say(self.txt_verdict, f"[✓] Parts tab: {len(plan_rows)} part(s) in the plan, {got} with an OEM "
+                          f"number from this car's catalog" + (f", {len(plan_rows) - got} not in it" if got < len(plan_rows)
+                                                                else "") + ".", T.OK if got else T.AMBER)
         first = next((d for d in issues if not d["also"]), None)
         job = (first.get("REPAIR") if first else None) or repair_from_verdict(text)
         if not job:

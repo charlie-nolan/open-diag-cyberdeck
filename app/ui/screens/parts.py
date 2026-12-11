@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
 from vehicle_id import MAKES
 from ui.config import CFG, PS, PSQR, PSSHEET, PS_DIR, is_part_number
 from ui import prompts
-from ui.context import focus_specs, fsm_hits, kb_status, repair_from_verdict, spaced
+from ui.context import focus_specs, fsm_hits, kb_status, log_caught, repair_from_verdict, spaced
 from ui.widgets import Bubbles, Field
 
 
@@ -76,8 +76,9 @@ class RepairPartsScreen:
             v = {}
         if parts_row:
             v = {"year": self.cmb_p_year.currentText(), "model": self.cmb_p_model.currentText()}
-        year = int(v["year"]) if str(v.get("year", "")).isdigit() else cfg["car"].get("year")
-        cfg["car"] = {"make": make, "model": v.get("model") or cfg["car"].get("model"), "year": year}
+        base = cfg["car"] if not parts_row and (cfg["car"].get("make") or "").lower() == (make or "").lower() else {}
+        year = int(v["year"]) if str(v.get("year", "")).isdigit() else base.get("year")
+        cfg["car"] = {"make": make, "model": v.get("model") or base.get("model"), "year": year}
         return cfg
 
     def _sync_parts_car(self):
@@ -159,9 +160,24 @@ class RepairPartsScreen:
         bl.addLayout(row)
         box.hide()
         lay.addWidget(box)
-        self.pn_box = QGroupBox("PART NUMBERS FOR THIS CAR (tap one)")
+        self.plan_box = QGroupBox("EVERY PART IN THE PLAN, ON THIS CAR'S CATALOG (tap a number for its QR codes)")
+        pl = QVBoxLayout(self.plan_box)
+        self.plan_grid_w = QWidget()
+        self.plan_grid = QGridLayout(self.plan_grid_w)
+        self.plan_grid.setContentsMargins(0, 0, 0, 0)
+        plan_scroll = QScrollArea()
+        plan_scroll.setWidgetResizable(True)
+        plan_scroll.setWidget(self.plan_grid_w)
+        plan_scroll.setMaximumHeight(280)
+        pl.addWidget(plan_scroll)
+        self._plan_rows = []
+        self.plan_box.hide()
+        lay.addWidget(self.plan_box)
+        self.pn_box = QGroupBox("THIS CAR'S CATALOG: PART NUMBERS (tap one)")
         self.pn_lay = QVBoxLayout(self.pn_box)
         self.bub_pn = None
+        self.bub_names = None
+        self._part_picks = (None, [])
         self.pn_box.hide()
         lay.addWidget(self.pn_box)
         mid = QHBoxLayout()
@@ -194,6 +210,129 @@ class RepairPartsScreen:
             self.txt_parts.clear()
             self._say(self.txt_parts, f"Parts lookup failed: {e}. Rebuild/re-copy kb/subaru.db.", T.RED)
 
+    def _parts_engine(self, car):
+        """The Intake car's engine when the Parts row shows that same car (narrows the catalog), else None."""
+        try:
+            v = json.loads(self.session.get("vehicle_info") or "{}")
+        except ValueError:
+            return None
+        same = str(v.get("year", "")) == str(car.get("year", "")) and (v.get("model") or "") == (car.get("model") or "")
+        return v.get("engine") if same else None
+
+    def prefill_parts(self, phrases):
+        """Fill the part search from a plan's part phrases (most trusted first: its PARTS items, then what its
+        REPAIR line names): the car's own catalog name that matches best goes in the box and the other close
+        names become picks. With no catalog match the first phrase goes in as it is. Returns the text used."""
+        phrases = list(dict.fromkeys(p.strip(" .-") for p in phrases if p and p.strip(" .-")))
+        self._sync_parts_car()
+        self._part_picks = (None, [])
+        name = ""
+        if PS is not None and phrases:
+            cfg = self._ps_cfg(parts_row=True)
+            if cfg["kb_ok"]:
+                try:
+                    from parts_sourcing import part_match
+                    car = cfg["car"]
+                    name, picks = part_match.best_name(cfg["kb_db"], phrases, car["model"], car["year"],
+                                                       self._parts_engine(car))
+                    self._part_picks = (name or phrases[0], picks)
+                except sqlite3.Error as e:
+                    log_caught("part prefill", e)
+        text = name or (phrases[0] if phrases else "")
+        self.in_part.setText(text)
+        if text:
+            self.act_find_parts()
+        return text
+
+    def show_plan_parts(self, issues):
+        """Every part the plan names (each issue's PARTS items and what its REPAIR line says to replace), each on
+        the car's own catalog: plan wording, catalog name, OEM part number and price, or 'not in this car's catalog'.
+        Parts that come out as the same number are one row. Returns the rows."""
+        while self.plan_grid.count():
+            w = self.plan_grid.takeAt(0).widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+        self._plan_rows = []
+        self.plan_box.hide()
+        if PS is None or not issues:
+            return []
+        self._sync_parts_car()
+        cfg = self._ps_cfg(parts_row=True)
+        if not cfg["kb_ok"]:
+            return []
+        car = cfg["car"]
+        try:
+            from parts_sourcing import part_match
+            rows = part_match.plan_parts(cfg["kb_db"], issues, car["model"], car["year"], self._parts_engine(car))
+        except sqlite3.Error as e:
+            log_caught("plan parts", e)
+            return []
+        if not rows:
+            return []
+        for c, head in enumerate(("PLAN SAYS", "CATALOG NAME", "OEM PART NUMBER", "PRICE")):
+            h = QLabel(head)
+            h.setStyleSheet(f"color: {T.MUTED}; font-weight: bold;")
+            self.plan_grid.addWidget(h, 0, c)
+        for i, r in enumerate(rows, 1):
+            said = QLabel(r["wording"])
+            said.setWordWrap(True)
+            self.plan_grid.addWidget(said, i, 0)
+            if r["part_number"]:
+                name = QLabel(r["catalog"] + ("" if r["full"] else "  (closest name)"))
+                name.setWordWrap(True)
+                b = QPushButton(r["part_number"] + (f"  (+{r['more']} more)" if r["more"] else ""))
+                b.setToolTip("Show this number's QR codes (RockAuto, O'Reilly, AutoZone, Row52)"
+                             + ("; the other numbers under this name are listed below" if r["more"] else ""))
+                b.clicked.connect(lambda _=False, r=r: self._plan_part_show(r))
+                price = QLabel(f"${r['price']}" if r["price"] else "")
+            else:
+                name = QLabel("several parts in the catalog fit: pick one (button)" if r.get("several")
+                              else "not in this car's catalog")
+                name.setStyleSheet(f"color: {T.AMBER};")
+                b = QPushButton("PICK ONE" if r.get("several") else "SEARCH BY HAND")
+                b.setToolTip("Put the plan's words in the part search" +
+                             (": close names are " + ", ".join(r["picks"][:3]) if r["picks"] else ""))
+                b.clicked.connect(lambda _=False, w=r["wording"]: (self.in_part.setText(w), self.act_find_parts()))
+                price = QLabel("")
+            self.plan_grid.addWidget(name, i, 1)
+            self.plan_grid.addWidget(b, i, 2)
+            self.plan_grid.addWidget(price, i, 3)
+        self.plan_grid.setColumnStretch(0, 2)
+        self.plan_grid.setColumnStretch(1, 3)
+        self._plan_rows = rows
+        self.plan_box.show()
+        return rows
+
+    def _plan_part_show(self, r):
+        """One plan row: its name in the search (so every number under that name is listed), its number shown."""
+        self._part_picks = (None, [])
+        self.in_part.setText(r["name"])
+        self.act_find_parts()
+        if self.bub_pn is not None:
+            for b in self.bub_pn.buttons:
+                b.setChecked(b.text().split()[0] == r["part_number"])
+        self._show_part(r["part_number"])
+
+    def _show_name_picks(self, job, picks):
+        """Other catalog names on this car close to what was asked; tapping one searches it."""
+        if getattr(self, "bub_names", None) is not None:
+            self.bub_names.deleteLater()
+            self.bub_names = None
+        picks = [d for d in picks if d["name"].lower() != job.lower()][:9]
+        if not picks:
+            return
+        labels = [d["name"] for d in picks]
+        tips = {d["name"]: (f"matches '{d['phrase']}'" if d.get("phrase") else "") +
+                ("" if d["full"] else " (closest name on this car, not every word)") for d in picks}
+        self.bub_names = Bubbles([("Other names in this car's catalog:", labels)], cols=3, other_hint="", single=True,
+                                 tips=tips)
+        self.bub_names.other.hide()
+        for b in self.bub_names.buttons:
+            b.clicked.connect(lambda _, t=b.text(): (self.in_part.setText(t), self.act_find_parts()))
+        self.pn_lay.insertWidget(0, self.bub_names)
+        self.pn_box.show()
+
     def _find_parts(self):
         job = self.in_part.text().strip()
         if not job:
@@ -208,20 +347,32 @@ class RepairPartsScreen:
         if self.bub_pn is not None:
             self.bub_pn.deleteLater()
             self.bub_pn = None
+        self._show_name_picks(job, [])
         self.pn_box.hide()
+        car = cfg["car"]
         if is_part_number(job.strip()):
-            self.lbl_part.setText(f"{job.strip().upper()} · {cfg['car']['year']} {cfg['car']['make']} {cfg['car']['model']}")
+            self.lbl_part.setText(f"{job.strip().upper()} · {car['year']} {car['make']} {car['model']}")
             self._show_part(job.strip())
             return
-        rows = PS.parts_for_job(cfg["kb_db"], job, cfg["car"]["model"], cfg["car"]["year"])
-        self.lbl_part.setText(f"{job} · {cfg['car']['year']} {cfg['car']['make']} {cfg['car']['model']}")
+        from parts_sourcing import part_match
+        engine = self._parts_engine(car)
+        rows = part_match.match(cfg["kb_db"], job, car["model"], car["year"], engine)
+        prefilled, picks = getattr(self, "_part_picks", (None, []))
+        if prefilled != job:
+            picks = part_match.names(cfg["kb_db"], job, car["model"], car["year"], engine, limit=10)
+        partial = bool(rows) and not rows[0]["full"]
+        self.lbl_part.setText(f"{job} · {car['year']} {car['make']} {car['model']}" +
+                              ("  (no exact name on this car: closest catalog names shown)" if partial else ""))
+        self._show_name_picks(job, picks)
         if not rows:
             from parts_sourcing import junk_quote
             self._say(self.txt_parts, spaced(junk_quote.quote_job(job, cfg)) or
-                      "No CHARM part number for this job on this car. Try other words, or type the OEM number.")
+                      "No CHARM part number for this name on this car." +
+                      (" Tap one of the catalog names above, or" if picks else "") +
+                      " try other words, or type the OEM number.")
             self._clear_qr()
             return
-        labels = [f"{pn}  {op.split(' > ')[-1]}" for pn, op, _ in rows[:12]]
+        labels = [f"{r['part_number']}  {r['name']}" for r in rows[:12]]
         self.bub_pn = Bubbles([(None, labels)], cols=3, other_hint="", single=True)
         self.bub_pn.other.hide()
         for b in self.bub_pn.buttons:
@@ -229,7 +380,7 @@ class RepairPartsScreen:
         self.pn_lay.addWidget(self.bub_pn)
         self.pn_box.show()
         self.bub_pn.buttons[0].setChecked(True)
-        self._show_part(rows[0][0])
+        self._show_part(rows[0]["part_number"])
 
     def _clear_qr(self):
         while self.qr_lay.count():
@@ -352,14 +503,21 @@ class RepairPartsScreen:
                   "fit list above take this part; Row52 can't filter by engine, so check that on the car.", T.OK)
 
     def act_parts_sheet(self):
-        if PS is None or not self.parts_shown:
+        """A printable page with QR codes: every plan part that has a number, else the part on screen."""
+        plan = [r for r in getattr(self, "_plan_rows", []) if r["part_number"]]
+        if PS is None or not (plan or self.parts_shown):
             self._say(self.txt_parts, "Find a part first.", T.AMBER)
             return
         car = self._ps_cfg(parts_row=True)["car"]
+        if plan:
+            cfg = self._ps_cfg(parts_row=True)
+            shown = [PS.sourcing(r["part_number"], name=r["catalog"], price=r["price"], cfg=cfg) for r in plan]
+        else:
+            shown = self.parts_shown
         path = os.path.join(CFG["cache_dir"], "parts_sheet.html")
         os.makedirs(CFG["cache_dir"], exist_ok=True)
         with open(path, "w") as f:
-            f.write(PSSHEET.render(self.parts_shown, f"{car['year']} {car['make']} {car['model']}",
+            f.write(PSSHEET.render(shown, f"{car['year']} {car['make']} {car['model']}",
                                    self.session.get("final_verdict")[:80]))
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
         self._say(self.txt_parts, f"[✓] Sheet saved: {path}", T.OK)

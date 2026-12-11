@@ -271,35 +271,10 @@ def all_engines(kb_db):
         con.close()
 
 
-def parts_for_job(kb_db, term, model=None, year=None, limit=12):
-    """Part numbers for a job on one car, e.g. parts_for_job(db, 'exhaust manifold gasket', 'Forester', 2002).
-    Returns [(part_number, operation, price)] from CHARM parts/labor rows."""
-    words = [w for w in re.findall(r"[a-z0-9]{3,}", term.lower())][:6]
-    if not words:
-        return []
-    con = sqlite3.connect(f"file:{os.path.expanduser(kb_db)}?mode=ro", uri=True)
-    try:
-        sql = ("SELECT DISTINCT coalesce(l.part_number, l.raw), l.operation, l.price FROM labor l "
-               "WHERE (l.part_number IS NOT NULL OR l.price IS NOT NULL) AND "
-               + " AND ".join("lower(l.operation) LIKE ?" for _ in words))
-        args = [f"%{w}%" for w in words]
-        if model and year:
-            sql += (" AND l.section_id IN (SELECT sv.section_id FROM section_vehicle sv JOIN vehicle v "
-                    "ON v.id = sv.vehicle_id WHERE v.model = ? AND v.year = ?)")
-            args += [model, year]
-        rows = con.execute(sql + " LIMIT 500", args).fetchall()
-    finally:
-        con.close()
-    rows = [(pn if is_part_number(pn) else pn_from_raw(pn), op, price) for pn, op, price in rows]
-    rows = [r for r in rows if r[0]]
-    def tail(op, n):
-        return " ".join(op.lower().split(" > ")[-n:])
-    rows = ([r for r in rows if all(w in tail(r[1], 2) for w in words)]
-            or [r for r in rows if all(w in tail(r[1], 3) for w in words)])
-    rows.sort(key=lambda r: -sum(w in " ".join(r[1].lower().split(" > ")[-2:]) for w in words))
-    seen, out = set(), []
-    for pn, op, price in rows:
-        if pn not in seen:
-            seen.add(pn)
-            out.append((pn, op, price))
-    return out[:limit]
+def parts_for_job(kb_db, term, model=None, year=None, limit=12, engine=None):
+    """Part numbers for a part name on one car, e.g. parts_for_job(db, 'front brake pads', 'Camry', 2010).
+    Returns [(part_number, operation, price)] from CHARM parts/labor rows, best match first (part_match: plurals,
+    word order, extra words and left/right/front/rear qualifiers handled against the car's own catalog names)."""
+    from .part_match import match
+    return [(r["part_number"], r["operation"], r["price"])
+            for r in match(kb_db, term, model, year, engine, limit=limit)]

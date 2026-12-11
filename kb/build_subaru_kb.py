@@ -550,6 +550,27 @@ CHARM_PRICE_RE = re.compile(r"^\$?\d{1,5}(?:,\d{3})?\.\d{2}$")
 CHARM_PARTNO_RE = re.compile(r"^[A-Z0-9][A-Z0-9\-]{4,19}$")
 CHARM_DTC_RE = re.compile(r"^\s*(?:DTC\s+)?([PBCU][0-9][0-9A-F]{3})\b")
 
+CHARM_DTC_SEG = re.compile(r"^\s*(?:DTC\s+)?([PBCU][0-9][0-9A-F]{3})\s*$")
+
+
+def charm_dtc_code(title, crumbs):
+    """The trouble code a CHARM page belongs to: its title ('P0171', 'DTC P0171 ...'), else a breadcrumb that is only
+    a code inside a trouble-code branch ('... > P Code Charts > P0171 > Advanced Diagnostics'). Most makes file
+    a code's pages under the code's own node with titles like 'Description' or 'Advanced Diagnostics', which the
+    title rule alone missed (2026-12-11: ~24k honda, ~24k toyota, ~17k chevrolet pages had no dtc_procedure link)."""
+    m = CHARM_DTC_RE.match(title or "")
+    if m:
+        return m.group(1)
+    inside = False
+    for c in crumbs[:-1]:
+        if "Trouble Code" in c or "Code Chart" in c:
+            inside = True
+            continue
+        m = inside and CHARM_DTC_SEG.match(c)
+        if m:
+            return m.group(1)
+    return None
+
 
 def _toks(s):
     return re.sub(r"[-/]", " ", s.upper()).split()
@@ -720,10 +741,10 @@ def step_charm(conn, a):
                             if n == 1:
                                 st["specs"] += charm_specs_labor(conn, sid, section, rows, st)
                         conn.execute("INSERT OR IGNORE INTO section_vehicle VALUES (?,?)", (vid, sid))
-                        m = CHARM_DTC_RE.match(title)
-                        if m and n == 1:
-                            conn.execute("INSERT OR IGNORE INTO dtc(code) VALUES (?)", (m.group(1),))
-                            conn.execute("INSERT OR IGNORE INTO dtc_procedure VALUES (?,?,?)", (m.group(1), vid, sid))
+                        code = charm_dtc_code(title, crumbs)
+                        if code and n == 1:
+                            conn.execute("INSERT OR IGNORE INTO dtc(code) VALUES (?)", (code,))
+                            conn.execute("INSERT OR IGNORE INTO dtc_procedure VALUES (?,?,?)", (code, vid, sid))
                             st["dtc"] += 1
                 conn.commit()
     st["labor"] = labor_from_sections(conn)
@@ -967,6 +988,33 @@ def step_embed(conn, a):
     conn.commit()
 
 
+def step_dtclink(conn, a):
+    """Add the dtc_procedure links charm_dtc_code() finds from the stored page titles and breadcrumbs, for every car
+    the page is attached to. Adds rows only; pages, vehicles and vectors are untouched; no CHARM mount needed."""
+    doc = conn.execute("SELECT id FROM doc WHERE kind='charm'").fetchone()
+    if not doc:
+        print("no CHARM pages in this DB; nothing to do")
+        return
+    before = conn.execute("SELECT count(*) FROM dtc_procedure").fetchone()[0]
+    rows = []
+    for sid, title, path in conn.execute("SELECT id, title, path FROM section WHERE doc_id=? AND part=1", doc):
+        code = charm_dtc_code(title, (path or "").split(" > "))
+        if code:
+            rows.append((code, sid))
+    conn.commit()
+    conn.execute("BEGIN")
+    try:
+        conn.executemany("INSERT OR IGNORE INTO dtc(code) VALUES (?)", {(c,) for c, _ in rows})
+        conn.executemany("INSERT OR IGNORE INTO dtc_procedure SELECT ?, vehicle_id, section_id FROM section_vehicle "
+                         "WHERE section_id=?", rows)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    after = conn.execute("SELECT count(*) FROM dtc_procedure").fetchone()[0]
+    print(f"dtclink: {len(rows)} code pages; dtc_procedure {before} -> {after} (+{after - before})")
+
+
 def step_relink(conn, a):
     """Re-attach CHARM pages to cars named by known_models(), without re-reading or re-embedding the pages.
     Older builds named every car by the first word of CHARM's name ('K Tahoe 4WD' -> 'K'), which merged different
@@ -993,7 +1041,8 @@ def step_relink(conn, a):
     for sid, ptr in conn.execute("SELECT section_id, source_ptr FROM charm_source"):
         by_ptr.setdefault(ptr.encode(), []).append(sid)
     by_hash = {h: sid for sid, h in conn.execute("SELECT id, body_hash FROM section WHERE doc_id=?", (doc[0],))}
-    title_of = dict(conn.execute("SELECT id, title FROM section WHERE doc_id=?", (doc[0],)))
+    title_of = {i: (t, (p or "").split(" > ")) for i, t, p in
+                conn.execute("SELECT id, title, path FROM section WHERE doc_id=?", (doc[0],))}
     y0, y1 = (int(x) for x in a.years.split("-"))
     env = ci.open_charm(root)
     cars = {}
@@ -1055,10 +1104,10 @@ def step_relink(conn, a):
                 (model, year, engine)).lastrowid
             conn.executemany("INSERT OR IGNORE INTO section_vehicle VALUES (?,?)", [(vid, s) for s in sids])
             for s in sids:
-                m = CHARM_DTC_RE.match(title_of.get(s) or "")
-                if m:
-                    conn.execute("INSERT OR IGNORE INTO dtc(code) VALUES (?)", (m.group(1),))
-                    conn.execute("INSERT OR IGNORE INTO dtc_procedure VALUES (?,?,?)", (m.group(1), vid, s))
+                code = charm_dtc_code(*title_of.get(s, ("", [])))
+                if code:
+                    conn.execute("INSERT OR IGNORE INTO dtc(code) VALUES (?)", (code,))
+                    conn.execute("INSERT OR IGNORE INTO dtc_procedure VALUES (?,?,?)", (code, vid, s))
                     n_dtc += 1
         new_n = conn.execute("SELECT count(*) FROM vehicle").fetchone()[0]
         conn.execute("INSERT OR REPLACE INTO meta VALUES ('charm_relink', ?)", (json.dumps(
@@ -1136,13 +1185,14 @@ def main():
     r.add_argument("--charm-script", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb", "sources"), help="folder holding charm_ingest.py")
     r.add_argument("--years", default="1982-2013")
     r.add_argument("--makes", required=True, help="the CHARM makes this DB was built from, e.g. Chevrolet,'Chevy Truck'")
+    sub.add_parser("dtclink", help="link CHARM pages filed under a code's node to that code (adds rows only)")
     sub.add_parser("finish")
     a = ap.parse_args()
 
     conn = sqlite3.connect(a.db, uri=True)
     conn.executescript(SCHEMA)
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', '1')")
-    {"fsm": step_fsm, "diag": step_diag, "charm": step_charm, "labor": step_labor, "cards": step_cards, "embed": step_embed, "relink": step_relink, "finish": step_finish}[a.step](conn, a)
+    {"fsm": step_fsm, "diag": step_diag, "charm": step_charm, "labor": step_labor, "cards": step_cards, "embed": step_embed, "relink": step_relink, "dtclink": step_dtclink, "finish": step_finish}[a.step](conn, a)
     conn.close()
 
 

@@ -64,7 +64,7 @@ def _read_ecu(link, poller, cache_dir, hex_name):
 
 
 def read_ssm(port, session_db, cache_dir):
-    """Bare KKL cable. Returns (codes, live, note). codes: 'P0303, P0304' (current + memorized)."""
+    """Bare KKL cable. Returns (codes, live, note). codes: 'P0171, P0128' (current + memorized)."""
     try:
         from telemetry_logger import TelemetryPoller
     except ImportError as e:
