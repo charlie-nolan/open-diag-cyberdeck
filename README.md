@@ -349,7 +349,7 @@ The deck's own models are stock Qwen3. They run on the NPU off the tool battery,
 stick so closely to the prompt's rules that they don't reason past the page in front of them. A fine-tuning
 pipeline (`finetune/`, `colab/`) is training a deck model that reasons more freely while keeping the citation
 rules. It's experimental and not the default; [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md) explains
-it, and [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md) has the first results and why they deserve caution.
+it, and [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md) has the first results and why they deserve caution. The v2 results on 140 held-out repairs are in [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md).
 
 Home mode falls back to the deck's own models whenever the PC can't be reached. (Speeds quoted anywhere in these docs were measured on an RTX 3070 PC and a 16 GB Orange Pi 5; yours will vary with your hardware.) There's no agent framework:
 each model has a fixed job, and Python does the bookkeeping.
@@ -518,6 +518,7 @@ Every README and guide in the repo, in one place.
 | [docs/TEAM_MODE.md](docs/TEAM_MODE.md) | Team mode: what it is, how to run it, results, and how far each make's database is |
 | [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md) | Why and how the deck models are fine-tuned |
 | [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md) | First fine-tuning results, and why they deserve caution |
+| [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md) | v2 fine-tune on 140 held-out repairs: zero invented numbers, DPO finding |
 | [docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md) | Why Qwen4 is the PC model |
 | [docs/BUILD_ESTIMATES.md](docs/BUILD_ESTIMATES.md) | Rough time and disk size for a single-car build |
 | [docs/DESIGN_HISTORY.md](docs/DESIGN_HISTORY.md) | How the design evolved: dead ends and key decisions |

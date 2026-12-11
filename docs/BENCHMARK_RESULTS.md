@@ -1,5 +1,7 @@
 # Fine-tuning results, v1 (multi-make holdout)
 
+> **v2 results:** see [BENCHMARK_V2_HOLDOUT.md](BENCHMARK_V2_HOLDOUT.md) (140 held-out repairs, 2026-12-10).
+
 > **v1 snapshot note:** These are the initial **v1** results (`qwen3.6` teacher, ~1,000 examples, pre-v2-OPD). The **v2** pipeline in [FINETUNING_PIPELINE.md](FINETUNING_PIPELINE.md) switches the teacher to **`Qwen4-35B-A3B` (`--thinking`)**, enforces zero-leakage thread-ID holdouts (`--holdout-threads`), gates confirmed Suspects outcomes (`gt_fix_hit`), adds `missed_gt_fix` rejection to Stage 2 DPO, and targets a 4-way on-deck `.rkllm` (`W8A8_G128`) fix-rank evaluation (`stock 4B` ± RAG vs. `v2 4B` ± RAG) on `100+` held-out cases.
 
 These are the first results from the fine-tuning pipeline in [FINETUNING_PIPELINE.md](FINETUNING_PIPELINE.md). A stock
