@@ -1,23 +1,24 @@
-# === v3: stronger DPO from an existing SFT model (4B), or the full chain with the stronger DPO (1.7B) ===
-# Run from cyberdeck_colab_dpo_v3.ipynb (Cell 2). Reuses the helpers of train_v2_a100_fast.py unchanged; nothing
-# from v2 is overwritten: v3 writes <OUT>_Stage2_DPOv3 and <OUT>_Stage3_Soup_v3 next to the v2 folders.
-#
-# What changed from v2 (findings 2026-12-10, TEST_RESULTS_2026-12-10.md):
-#  1. v2 DPO changed 0.37% of the bf16 weights (LoRA r16, lr 1e-5, 1 epoch, bf16 merge): SFT, DPO and Soup scored
-#     the same. v3: LoRA r64/alpha128, lr 5e-5, 2 epochs, warmup 10%, plus a small NLL term on the chosen answer
-#     (rpo_alpha) so stronger preference steps don't drift the format; the adapter is merged in fp32.
-#  2. A gate after the merge: share of weights that differ from SFT, and greedy answers on a few prompts. Below
-#     MIN_CHANGED the run stops before the soup, so a no-op DPO can't ship again.
-#  3. More and better-aimed pairs: every confirmed Suspects case is probed twice (temp 0.8), plus a ranking rule
-#     (the owner's fix in the rollout's top 3 but not #1 while the teacher has it #1). A "merged suspect" rule was
-#     tried and dropped: 204 of 305 teacher suspect names are "X or Y" style, so it would reject good answers.
-#     v2's own checks still apply (format, ruled-out repeats, sources, invented numbers
-#     via faithfulness.check, missed fix, length). v2's cached 4B pairs are reused (same SFT model, so on-policy).
-#  4. The 140 benchmark threads (holdout_threads.json) are checked against the training rows before anything runs.
+"""v3: stronger DPO from an existing SFT model (4B), or the full chain with the stronger DPO (1.7B)
+Run from cyberdeck_colab_dpo_v3.ipynb (Cell 2). Reuses the helpers of train_v2_a100_fast.py unchanged; nothing
+from v2 is overwritten: v3 writes <OUT>_Stage2_DPOv3 and <OUT>_Stage3_Soup_v3 next to the v2 folders.
+
+What changed from v2 (findings of the 2026-12-10 held-out test, docs/BENCHMARK_V2_HOLDOUT.md):
+ 1. v2 DPO changed 0.37% of the bf16 weights (LoRA r16, lr 1e-5, 1 epoch, bf16 merge): SFT, DPO and Soup scored
+    the same. v3: LoRA r64/alpha128, lr 5e-5, 2 epochs, warmup 10%, plus a small NLL term on the chosen answer
+    (rpo_alpha) so stronger preference steps don't drift the format; the adapter is merged in fp32.
+ 2. A gate after the merge: share of weights that differ from SFT, and greedy answers on a few prompts. Below
+    MIN_CHANGED the run stops before the soup, so a no-op DPO can't ship again.
+ 3. More and better-aimed pairs: every confirmed Suspects case is probed twice (temp 0.8), plus a ranking rule
+    (the owner's fix in the rollout's top 3 but not #1 while the teacher has it #1). A "merged suspect" rule was
+    tried and dropped: 204 of 305 teacher suspect names are "X or Y" style, so it would reject good answers.
+    v2's own checks still apply (format, ruled-out repeats, sources, invented numbers
+    via faithfulness.check, missed fix, length). v2's cached 4B pairs are reused (same SFT model, so on-policy).
+ 4. The 140 benchmark threads (holdout_threads.json) are checked against the training rows before anything runs.
+"""
 import gc, gzip, json, os, random, re, shutil, time
 from collections import Counter
 
-V2 = {'__name__': 'v2lib'}          # no TARGETS_TO_RUN here, so v2's run_all_targets() does not start
+V2 = {'__name__': 'v2lib'}
 exec(open(f'{DATA_V2}/train_v2_a100_fast.py', encoding='utf-8').read(), V2)
 torch = V2['torch']
 Dataset, LoraConfig, PeftModel = V2['Dataset'], V2['LoraConfig'], V2['PeftModel']
@@ -33,7 +34,6 @@ MAX_LEN, NUM_WORKERS, vram_gb = V2['MAX_LEN'], V2['NUM_WORKERS'], V2['vram_gb']
 SEED = 20261211
 
 
-# ---------------------------------------------------------------- checks
 def check_holdout(rows):
     """Stop if any training row comes from a benchmark thread (holdout_threads.json, same Drive folder)."""
     hp = f'{DATA_V2}/holdout_threads.json'
@@ -91,7 +91,6 @@ def v3_reject_reason(row, prompt_text, gen_text):
     return ''
 
 
-# ---------------------------------------------------------------- stages 0-1 (only for targets without an SFT model)
 def run_cpt_sft(BASE_ID, OUT_NAME, tok, deep_v2, fast_v2, bnb, t_mods, sched):
     """v2's Stage 0 (CPT) and Stage 1 (SFT), same settings, for a model that has none yet (the 1.7B)."""
     cpt_drive, sft_drive = f'{MODELS_V2}/{OUT_NAME}_Stage0_CPT', f'{MODELS_V2}/{OUT_NAME}_Stage1_SFT'
@@ -161,7 +160,6 @@ def run_cpt_sft(BASE_ID, OUT_NAME, tok, deep_v2, fast_v2, bnb, t_mods, sched):
     return sft_drive
 
 
-# ---------------------------------------------------------------- stage 2a: pairs
 def collect_pairs(BASE_ID, OUT_NAME, tok, sft_dir, deep_v2, fast_v2, bnb, gen_bsz):
     cache = f'{MODELS_V2}/{OUT_NAME}_dpo_v3_pairs.jsonl'
     if os.path.isfile(cache) and os.path.getsize(cache) > 1000:
@@ -177,8 +175,6 @@ def collect_pairs(BASE_ID, OUT_NAME, tok, sft_dir, deep_v2, fast_v2, bnb, gen_bs
     other = [r for r in rows_all if r.get('source') and 'suspect' not in r['source'] and r['source'] != 'verdict_steps_cand']
     rng.shuffle(other_susp)
     rng.shuffle(other)
-    # (row, samples): confirmed cases twice (ranking pairs need the owner's fix), other Suspects once, a share of the
-    # other modes once so the format and invented-number checks keep pulling on chat, debate, wildcard and SOP.
     probes = [(r, PROBE_SAMPLES_CONFIRMED) for r in confirmed] + [(r, 1) for r in other_susp[:PROBE_OTHER_SUSPECTS]] \
         + [(r, 1) for r in other[:PROBE_OTHER_MODES]]
     prepared = []
@@ -253,7 +249,6 @@ def collect_pairs(BASE_ID, OUT_NAME, tok, sft_dir, deep_v2, fast_v2, bnb, gen_bs
     return pairs
 
 
-# ---------------------------------------------------------------- stage 2b: DPO, fp32 merge, gate
 def merge_fp32(BASE_ID, sft_dir, adapter_dir, out_local, tok):
     base = load_model(BASE_ID, sft_dir, dtype=torch.float32, device_map={'': 'cpu'})
     merged = PeftModel.from_pretrained(base, adapter_dir).merge_and_unload().to(torch.bfloat16)
@@ -292,7 +287,7 @@ def run_dpo_v3(BASE_ID, OUT_NAME, tok, sft_dir, pairs, bnb, t_mods, sched):
     print(f'[STAGE 2b] DPO v3 on {len(pairs)} pairs: LoRA r{DPO_R}, lr {DPO_LR}, {DPO_EPOCHS} epochs, beta {DPO_BETA}, '
           f'rpo_alpha {DPO_RPO_ALPHA}', flush=True)
 
-    warmup = max(5, int(0.1 * DPO_EPOCHS * len(pairs) / 16))   # ~10% of the optimizer steps (16 pairs per step)
+    warmup = max(5, int(0.1 * DPO_EPOCHS * len(pairs) / 16))
 
     def _build(bsz, acc):
         m = load_model(BASE_ID, sft_dir, quantization_config=bnb, dtype=torch.bfloat16, device_map='auto')
@@ -333,7 +328,6 @@ def run_dpo_v3(BASE_ID, OUT_NAME, tok, sft_dir, pairs, bnb, t_mods, sched):
     return dpo_local
 
 
-# ---------------------------------------------------------------- driver
 def run_v3():
     for target in V3_TARGETS:
         BASE_ID, OUT_NAME, mode = V3[target]

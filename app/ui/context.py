@@ -358,8 +358,6 @@ def case_context(r, text, budget=2500, scraped=True, verified_only=False, dtcs=N
     wide = cross_block(r, codes, text, budget // 6, live) if (scraped and want_cross) else ""
     if wide:
         comm = "\n\n".join(x for x in (wide, comm) if x)
-    # The manual gets what is left after the cards and community blocks, so the cards' cause lists are not
-    # cut to their first line by the final fit (seen 12-11: a P0300 card reached the model as ~100 chars).
     reserved = len(comm) + sum(len(c) + 2 for c in cards) + sum(len(d) + 2 for d in defs) + len(head)
     share = int(max(budget * 0.4, budget - reserved) * 0.85 / max(1, len(procs)))
     blocks = []
@@ -406,7 +404,6 @@ def card_for_model(card, room):
         return _fit(card, room)
     out = [head, "Owner-reported causes, most reported first (not the manual's order):"]
     used = sum(len(x) + 1 for x in out)
-    # First every cause that fits as name + who reported it, then the checks and watch lists from the top down.
     rows = []
     for c in causes:
         short = c[0] + "".join(" | " + x for x in c[1:] if x.startswith("Why"))
@@ -502,7 +499,7 @@ def focus_specs(job, specs):
     words = [w for w in dict.fromkeys(re.findall(r"[a-z0-9]{3,}", low)) if w not in GENERIC and w not in STOPWORDS]
     if not words:
         return specs
-    has = lambda w, t: re.search(rf"\b{w}", t) is not None  # noqa: E731  (prefix match: gasket ~ gaskets)
+    has = lambda w, t: re.search(rf"\b{w}", t) is not None
     scored = [(sum(has(w, r.lower()) for w in words), r) for r in specs]
     if len(job.split()) <= 6:
         scored = [(n, r) for n, r in scored if has(words[0], r.lower())]

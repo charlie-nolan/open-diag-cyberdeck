@@ -1,4 +1,5 @@
-# === A100/GPU-OPTIMIZED Stage 0 -> 1 -> 2 -> 3 Pipeline (drop-in replacement for Cell 2) ===
+"""A100/GPU-OPTIMIZED Stage 0 -> 1 -> 2 -> 3 Pipeline (drop-in replacement for Cell 2)
+"""
 import gc, gzip, json, os, random, re, shutil, subprocess, sys, time
 import torch
 from datasets import Dataset
@@ -355,7 +356,6 @@ def run_all_targets():
             print(f'[ALL STAGES COMPLETE] Skipping {OUT_NAME}', flush=True)
             continue
 
-        # ---------------- STAGE 0: Clean Automotive CPT ----------------
         if RUN_STAGE0_CPT:
             if ckpt_ok(sft_drive):
                 print('[STAGE 0 SKIP] Downstream Stage 1 already complete; skipping Stage 0 copy', flush=True)
@@ -403,7 +403,6 @@ def run_all_targets():
         else:
             stage1_base = BASE_ID
 
-        # ---------------- STAGE 1: All-Modes SFT v2 ----------------
         if ckpt_ok(sft_drive):
             print(f'[STAGE 1 SKIP] Found complete {sft_drive}', flush=True)
             if not ckpt_ok(dpo_drive):
@@ -442,7 +441,6 @@ def run_all_targets():
         if RUN_STAGE0_CPT:
             shutil.rmtree(cpt_local, ignore_errors=True)
 
-        # ---------------- STAGE 2: Live On-Policy Critique + Fresh DPO ----------------
         if ckpt_ok(dpo_drive):
             print(f'[STAGE 2 SKIP] Found complete {dpo_drive}', flush=True)
         else:
@@ -599,7 +597,6 @@ def run_all_targets():
                 shutil.copytree(sft_drive if os.path.isdir(sft_drive) else sft_local, dpo_drive, dirs_exist_ok=True)
                 mark_complete(dpo_drive)
 
-        # ---------------- STAGE 3: Shard-by-Shard FP32 70/30 Model Soup ----------------
         if BUILD_SOUP_BLEND and not ckpt_ok(soup_drive):
             print('[STAGE 3] Building shard-by-shard FP32 70/30 Stage2_DPO + Stage1_SFT Soup...', flush=True)
             src2 = dpo_local if ckpt_ok(dpo_local) else dpo_drive

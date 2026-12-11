@@ -130,3 +130,6 @@ found on Drive and skipped, so a disconnected runtime can be restarted from Cell
   - Qwen3-4B starts from the existing v2 SFT model; Qwen3-1.7B runs CPT and SFT first with v2's settings.
   - Before training, every row is checked against the benchmark threads (`holdout_threads.json` in the same Drive
     folder, same list as `docs/benchmarks/`), and the run stops if any benchmark thread leaked into training.
+
+Results of the v3 run and the soup blend sweep (judge scores, the audit, three cases side by side across the
+models, speed and accuracy): [`docs/BLEND_SWEEP_V3.md`](../docs/BLEND_SWEEP_V3.md).
