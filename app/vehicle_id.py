@@ -21,12 +21,12 @@ import sqlite3
 MAKES = ["Subaru", "Acura", "Audi", "BMW", "Buick", "Cadillac", "Chevrolet", "Chrysler", "Dodge", "Ford", "GMC",
          "Honda", "Hyundai", "Infiniti", "Jeep", "Kia", "Lexus", "Lincoln", "Mazda", "Mercedes-Benz", "Mercury",
          "Mini", "Mitsubishi", "Nissan", "Pontiac", "Porsche", "Ram", "Saab", "Saturn", "Scion", "Suzuki",
-         "Toyota", "Volkswagen", "Volvo", "Alfa Romeo", "Dacia", "Fiat", "Jaguar", "Lada", "Land Rover", "Renault",
-         "Seat", "Skoda", "Smart"]
+         "Toyota", "Volkswagen", "Volvo", "Alfa Romeo", "Dacia", "Fiat", "Jaguar", "Lada", "Land Rover",
+         "Seat", "Skoda"]
 
 NOT_A_MAKE_DB = {"general", "vin", "romid", "nhtsa_all", "stackexchange_qa", "charm_reads", "yards", "cards"}
-MAKE_DISPLAY = {"bmw": "BMW", "gmc": "GMC", "srt": "SRT", "ud": "UD", "mercedes_benz": "Mercedes-Benz",
-                "land_rover": "Land Rover", "mitsubishi_fuso": "Mitsubishi Fuso", "mini": "Mini"}
+MAKE_DISPLAY = {"bmw": "BMW", "gmc": "GMC", "ud": "UD", "mercedes_benz": "Mercedes-Benz",
+                "land_rover": "Land Rover", "mini": "Mini"}
 
 
 def available_makes(kb_dir):

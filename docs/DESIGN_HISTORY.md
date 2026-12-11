@@ -392,7 +392,7 @@ I worked the design through with AI assistants as a sounding board and reference
   - v1 (Oct 14): all cars at once.
   - v2 (Oct 16): Subaru first, one SQLite file per make, picked by VIN.
   - v3 (Oct 21–26): one resumable script builds any make from an archive of manufacturer service information, NHTSA data and forum fixes.
-  - current (Nov 7): 53 make databases; a script brings one specific car up to my Forester's level.
+  - current: 53 make databases built Nov 7, trimmed to 46 on Dec 11 (Daihatsu, Mitsubishi Fuso, Peugeot, Renault, Smart, SRT and Yugo removed); a script brings one specific car up to my Forester's level.
 - **Why it changed:** a tool tuned to one car only proves it memorised that car; per-make files keep the deck small.
 - **Status:** Kept. Private data: never in the public repo.
 - **Options considered and rejected:** one giant database; scraping sites whose terms or robots rules forbid it.

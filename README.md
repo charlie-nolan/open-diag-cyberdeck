@@ -424,7 +424,7 @@ covers this). For this job, that's a fair price for a real NPU and 16 GB.
   definition file for every ROM. As a cross-check, the trouble-code maps from FreeSSM and RomRaider (the two
   open-source Subaru tools) were compared and agree on 537 of 539 codes.
 - **By the numbers** (as built on the author's PC). The raw material is huge:
-  - **Manuals:** CHARM service information for 53 makes (decades of cars), about 650 GB of manual pictures, plus
+  - **Manuals:** CHARM service information for 46 makes (decades of cars; 7 rare or non-US makes were dropped Dec 11), about 650 GB of manual pictures, plus
     ten converted factory service manuals for Subarus.
   - **Community:** over a million Reddit and forum threads across 37 makes, with millions of comments (Subaru alone
     is about 88,000 Reddit posts and 767,000 comments). A cheap keyword pass kept 803,000 useful threads, a local

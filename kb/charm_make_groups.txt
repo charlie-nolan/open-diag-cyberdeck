@@ -6,7 +6,6 @@ cadillac|Cadillac,Cadillac Truck
 chevrolet|Chevrolet,Chevy Truck
 chrysler|Chrysler,Chrysler Truck
 daewoo|Daewoo
-daihatsu|Daihatsu,Daihatsu Truck
 dodge|Dodge,Dodge or Ram Truck
 eagle|Eagle
 fiat|Fiat
@@ -30,19 +29,14 @@ mercedes_benz|Mercedes Benz,Mercedes Benz Truck
 mercury|Mercury,Mercury Truck
 mini|Mini
 mitsubishi|Mitsubishi,Mitsubishi Truck
-mitsubishi_fuso|Mitsubishi Fuso
 nissan|Nissan-Datsun,Nissan-Datsun Truck
 oldsmobile|Oldsmobile,Oldsmobile Truck
-peugeot|Peugeot
 plymouth|Plymouth,Plymouth Truck
 pontiac|Pontiac,Pontiac Truck
 porsche|Porsche
-renault|Renault
-srt|SRT
 saab|Saab
 saturn|Saturn,Saturn Truck
 scion|Scion
-smart|Smart
 subaru|Subaru,Subaru Truck
 suzuki|Suzuki,Suzuki Truck
 toyota|Toyota,Toyota Truck
@@ -50,4 +44,3 @@ ud|UD
 volkswagen|Volkswagen,Volkswagen Truck
 volvo|Volvo
 workhorse|Workhorse
-yugo|Yugo
