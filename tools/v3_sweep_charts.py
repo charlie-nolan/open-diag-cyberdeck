@@ -159,13 +159,38 @@ def chart_weights(d, out):
     save(fig, out, "v3_dpo_weight_change.png")
 
 
+def chart_full(d, out):
+    if "full_140" not in d:
+        return
+    ms = d["full_140"]["models"]
+    fig, ax = plt.subplots(figsize=(10.5, 5.2), dpi=160)
+    fig.subplots_adjust(left=0.07, right=0.98, top=0.8, bottom=0.17)
+    x = range(len(ms))
+    bars = (("rag_top3", DARK, "top 3, with evidence"), ("norag_top3", LIGHT, "top 3, model alone"),
+            ("rag_top1", ORANGE, "#1, with evidence"))
+    for k, (key, col, lab) in enumerate(bars):
+        xs = [i + (k - 1) * 0.27 for i in x]
+        ax.bar(xs, [m[key] for m in ms], width=0.27, color=col, label=lab)
+        for xi, m in zip(xs, ms):
+            ax.text(xi, m[key] + 1.2, str(m[key]), ha="center", fontsize=8)
+    ax.set_xticks(list(x))
+    ax.set_xticklabels([f"{m['label']}\n{m['rag_s']} s" for m in ms], fontsize=9)
+    ax.set_ylim(0, 105)
+    ax.set_ylabel("cases out of 140")
+    frame(ax)
+    ax.legend(frameon=False, fontsize=8.5, ncol=3, loc="upper left")
+    title(fig, "Full 140-case test: tuned 1.7B against the 4B",
+          "owner's fix found by each model; seconds per answer with evidence under each label (RTX 3070, Q8_0)")
+    save(fig, out, "v3_full140_1p7b_vs_4b.png")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("data")
     ap.add_argument("--out", default="docs/benchmarks")
     a = ap.parse_args()
     d = json.load(open(a.data))
-    for f in (chart_blend, chart_speed, chart_length, chart_manual, chart_weights):
+    for f in (chart_blend, chart_speed, chart_length, chart_manual, chart_weights, chart_full):
         f(d, a.out)
 
 

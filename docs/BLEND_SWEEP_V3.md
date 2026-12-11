@@ -9,21 +9,24 @@ Detail pages:
 - [Claude audit](benchmarks/v3_sweep_claude_audit.md): a second grade, plus how each answer used the manual and
   the database.
 - [Three cases across every model](benchmarks/v3_sweep_three_cases.md): what each model actually said.
-- [`benchmarks/v3_sweep.json`](benchmarks/v3_sweep.json): every number on this page.
+- [`benchmarks/v3_sweep.json`](benchmarks/v3_sweep.json): every number on this page, including the full 140-case
+  results under `full_140`.
 
 **Short version.**
 
 - **The v3 DPO step moved the weights.** v2's DPO changed 0.37% of the weights and did nothing measurable. v3's
   changed 25% (4B) and 20% (1.7B), so blending SFT and DPO now gives different models.
-- **The tuned 1.7B is the surprise.** At 30% DPO it found the owner's fix in the top 3 on 8 of 10 cases by the
+- **The tuned 1.7B is the surprise.** On the 10-case sweep, at 30% DPO it found the owner's fix in the top 3 on 8 of 10 cases by the
   judge and 7 by the audit, level with most 4B blends, at about 9 s per answer against 17-19 s.
 - **More DPO makes both sizes wordier.** Pure DPOv3 on the 4B wrote past the deck's old 1,300-token cap on every
   case. On the 1.7B, more DPO also means fewer manual citations and more format slips.
 - **On the 4B, more DPO trades #1 for top-3.** At w 0.7-0.85 the fix is in the top 3 on 8-9 of 10 cases (v2's
   Soup: 6), but at #1 on only 1 (v2's Soup: 4). Broad, merged suspects explain most of the gain.
 - **Stock 4B still invents numbers** (13 unsupported specs in 10 answers). No tuned model wrote more than one.
-- Ten cases is a preview, not a verdict. A full 140-case run of the best 1.7B blends is in progress; its results
-  will be added below.
+- **The full 140-case test confirms it.** With the app's evidence, the 1.7B at w 0.5 found the owner's fix in the
+  top 3 on 91 of 140 (v2's 4B Soup: 90, stock 4B: 91) in 9.3 s per answer against 14.5 s. Working alone, it found 67
+  against the Soup's 60, but the 4B still ranks the fix #1 far more often without evidence (36 against 23).
+  [Details below.](#full-140-case-test-of-the-17b)
 
 ![Owner's fix found, by blend weight](benchmarks/v3_sweep_by_blend.png)
 
@@ -147,25 +150,50 @@ extra 500 tokens is roughly another minute on the NPU.
 
 ## What to ship
 
-For the deck, provisionally:
+For the deck:
 
-- **1.7B at w 0.3** as the fast model. It comes close to the best 4B results on this set, cites the manual well and runs at
-  about twice the speed.
-- **Keep the v2 4B Soup for now.** The v3 4B blends list the fix more often but rank it #1 less, write
-  much longer answers, and merge parts into broad suspects. A 4B blend should replace it only if it wins on
-  the full 140, ideally with #1 and top-3 both counted.
-
-Both picks wait on the full test below. Ten cases decide nothing on their own: a single case is 10 points on these
-charts.
+- **1.7B at w 0.5 as the default model.** It matches the 4B Soup on the full 140 with evidence, beats it on top-3
+  without evidence, invents numbers almost never (2 in 140 answers), and runs about a third faster on the PC and
+  about twice as fast on the NPU. It wants the longer 2,000-token cap: 47 of its 140 answers ran past 1,300.
+- **4B v2 Soup as the "think harder" model.** Without evidence it ranks the fix #1 on 36 cases against the 1.7B's
+  23, so it is the better choice when the make database is thin or the case is unusual. Both fit in the Orange Pi
+  5's 16 GB at once, so the app can switch between them without reloading.
+- **No v3 4B blend replaces the v2 Soup yet.** On the sweep they listed the fix more often but ranked it #1 less,
+  wrote much longer answers and merged parts into broad suspects. They haven't had the full 140.
 
 ## Full 140-case test of the 1.7B
 
-Running: w 0.3, w 0, w 0.5 and stock 1.7B on all 140 held-out cases, with and without the app's evidence, at the
-2,000-token cap. Results will be added here.
+The three best 1.7B blends from the sweep plus stock Qwen3-1.7B ran all 140 held-out cases, with and without the
+app's evidence, at a 2,000-token cap. The 4B rows are the v2 benchmark runs (1,300-token cap; stock 4B was cut off on
+49 of its 140 answers, which costs it a little).
+
+![Full 140-case test](benchmarks/v3_full140_1p7b_vs_4b.png)
+
+| | top 3, with evidence | #1, with evidence | top 3, model alone | #1, model alone | s per answer | invented numbers (answers) | first check from the manual |
+|---|---|---|---|---|---|---|---|
+| 1.7B stock | 71 | 44 | 38 | 21 | 4.9 | 38 (23) | 14 |
+| 1.7B w 0 (SFT) | 85 | 43 | 54 | 22 | 8.1 | 0 | 82 |
+| 1.7B w 0.3 | 89 | 44 | 54 | 22 | 9.5 | 1 (1) | 82 |
+| **1.7B w 0.5** | **91** | 42 | **67** | 23 | 9.3 | 2 (2) | 85 |
+| 4B v2 Soup | 90 | 42 | 60 | 36 | 14.5 | 0 | 92 |
+| 4B stock | 91 | 40 | 56 | 18 | 17.7 | 273 (104) | 68 |
+
+What it shows:
+
+- **Training made the 1.7B a different model.** Against stock 1.7B, w 0.5 adds 20 top-3 hits with evidence and 29
+  without, cuts invented numbers from 38 to 2, and starts six times as many first checks from the manual (85
+  against 14).
+- **With evidence, every tuned or large model lands in the same place** (85-91 in the top 3, 40-44 at #1). The
+  app's retrieval does a lot of the work, so the smaller model loses little.
+- **On its own, the 4B still knows more.** Its #1 count without evidence (36) is the biggest gap in the table.
+  That is what the "think harder" switch is for.
+- **The sweep's pick moved from w 0.3 to w 0.5.** On 10 cases w 0.3 led; on 140, w 0.5 is ahead on top-3 both with
+  and without evidence. That is the 10-case noise warned about above.
 
 ## Limits
 
-- **Sample size.** 10 cases for the sweep. Differences of 1-2 cases are noise.
+- **Sample size.** 10 cases for the sweep, where differences of 1-2 cases are noise. 140 for the full 1.7B test,
+  where differences of about 6 cases or fewer are not meaningful.
 - **Two graders, one rule.** The gemma judge and the Claude audit use the same rule and agree on 95% of calls, but
   matching a part name to an owner's description still takes judgment.
 - **Hardware.** Scored on the PC at Q8. The deck runs RKLLM `W8A8_G128` on the RK3588 NPU, so results there may
