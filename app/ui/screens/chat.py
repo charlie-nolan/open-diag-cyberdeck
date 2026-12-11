@@ -5,7 +5,7 @@ import os
 import re
 import sqlite3
 import theme as T
-from PyQt6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLineEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget
 from ui_fit import ReflowRow
 from ui.config import CFG
 from ui import prompts
@@ -48,6 +48,10 @@ class ChatScreen:
         b.clicked.connect(self.act_chat)
         row.addWidget(self.in_chat)
         row.addWidget(b)
+        self.chk_harder_c = QCheckBox("THINK HARDER")
+        self.chk_harder_c.setToolTip("On the deck: chat and debate answers from the deep model (4B, slower) instead of "
+                                     "the fast one (1.7B) while ticked. On the PC it changes nothing.")
+        row.addWidget(self.chk_harder_c)
         lay.addLayout(row)
         acts = ReflowRow()
         for label, tip, fn in [
@@ -215,6 +219,8 @@ class ChatScreen:
             role = "deep" if CFG.get("chat_model", "fast") == "deep" and "deep" not in CFG.get("stand_in", {}) else "fast"
             if self.mgr.home and not self.mgr.pc_why:
                 role = "fast"
+            else:
+                role = self.answer_role(self.chk_harder_c.isChecked())
 
             def done(t):
                 self.session.log(role, t)
@@ -223,7 +229,8 @@ class ChatScreen:
                     self.chat_hist.append((msg, t.strip()[:600]))
 
             self._say(self.txt_chat, "", T.FOREST_TEXT, who="Deck")
-            self._run(role, prompt, self.txt_chat, done, keep_history=False, max_new_tokens=480)
+            self._run(role, prompt, self.txt_chat, done, keep_history=False,
+                      max_new_tokens=480 if self.on_pc() else self.deck_cap())
 
         active_dtcs, q_text = self.session.retrieval_query(f"{recent} {msg}".strip())
         self._lookup(q_text, 5000, go, scraped=True, verified_only=True, dtcs=active_dtcs)
@@ -288,7 +295,7 @@ class ChatScreen:
 
         def go(ctx):
             prompt = prompts.debate_prompt(case, ctx, question, asked=asked)
-            role = CFG.get("debate_model", "deep")
+            role = CFG.get("debate_model", "deep") if self.on_pc() else self.answer_role(self.chk_harder_c.isChecked())
             self._say(self.txt_chat, "", T.AMBER, who="Debate")
             self._run(role, prompt, self.txt_chat, self._debate_done, keep_history=False)
 
