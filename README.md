@@ -345,15 +345,29 @@ nothing rather than guessing. Broken chart steps are shown as the page text with
 | Home PC (llama.cpp) | Qwen4-35B-A3B | Qwen4-35B-A3B, thinking first (low effort) | same | same |
 
 The top-bar MODELS switch picks DECK, PC OLLAMA or PC LLAMA.CPP. Ollama is still the config default, but on my PC
-Home mode now runs Qwen4-35B-A3B through llama.cpp: on 51 owner-confirmed repairs from 15 makes it put the real
-fix in its top three 69% of the time, against 51% for the Qwen3.6 setup, with the same single grader caveats
-([docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md)).
+Home mode runs Qwen4-35B-A3B through llama.cpp, thinking on with the model card's sampling settings and a 12K
+thinking budget.
 
-The deck's own models are stock Qwen3. They run on the NPU off the tool battery, but their answers are rigid: they
-stick so closely to the prompt's rules that they don't reason past the page in front of them. A fine-tuning
-pipeline (`finetune/`, `colab/`) is training a deck model that reasons more freely while keeping the citation
-rules. It's experimental and not the default; [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md) explains
-it, and [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md) has the first results and why they deserve caution. The v2 results on 140 held-out repairs are in [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md).
+**How the models compare** (Dec 2026, 140 owner-confirmed repairs from 25 makes, locked away before any training;
+the owner's fix in the model's top 3 / at #1, with the app's evidence and with the model alone; RTX 3070, Q8):
+
+| Model | With evidence | Model alone | Time per answer | Unsupported numbers in 140 answers |
+|---|---|---|---|---|
+| Qwen4-35B-A3B (PC, thinking) | 101 / 50 | 95 / 42 | 159 s | 18 |
+| **Tuned 4B (v3, w 0.3)** | 98 / 46 | 69 / 32 | 18 s | 3 |
+| **Tuned 1.7B (v3, w 0.5)** | 91 / 42 | 67 / 23 | 9 s | 2 |
+| Stock Qwen3-4B-Instruct-2507 | 91 / 40 | 56 / 18 | 18 s | 273 |
+| Stock Qwen3-1.7B | 71 / 44 | 38 / 21 | 5 s | 38 |
+
+With the databases behind it, the tuned 4B is within a few cases of Qwen4 at a ninth of the time, and the tuned
+1.7B is close behind in half that time. Qwen4's advantage is what it knows without help. Training mostly fixed the stock
+models' habit of inventing specs. Full method, blend sweep, judge and audit results:
+[docs/BLEND_SWEEP_V3.md](docs/BLEND_SWEEP_V3.md). Older rounds: [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md),
+[docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md), [docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md).
+
+The deck still ships stock Qwen3 by default. The tuned models (`finetune/`, `colab/`,
+[docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md)) are being converted to RKLLM: the 1.7B as the default
+deck model and the 4B behind THINK HARDER. They have only been scored on the PC so far.
 
 Home mode falls back to the deck's own models whenever the PC can't be reached. (Speeds quoted anywhere in these docs were measured on an RTX 3070 PC and a 16 GB Orange Pi 5; yours will vary with your hardware.) There's no agent framework:
 each model has a fixed job, and Python does the bookkeeping.
@@ -555,8 +569,8 @@ For everything else, see the [build guide](docs/BUILD_GUIDE.md).
 
 Working: car ID, OBD-II reads through the EX on real cars (a 2003 Tahoe on J1850 VPW), SSM2 live data over KKL on a
 2002 Forester, the two-way (actuator) tests on that Forester in test mode, the Home app on the PC and the deck, Home
-mode (Ollama or llama.cpp), the deck's 4B models on the NPU running off the tool battery (they work, but their
-answers are rigid, which is what the fine-tuning is for), and builders for 50+ makes.
+mode (Ollama or llama.cpp), the deck's 4B models on the NPU running off the tool battery, and builders for 50+ makes. Fine-tuned 1.7B and 4B
+deck models are trained and scored on the PC (see Models above) and waiting on their NPU conversion.
 
 Not yet proven: SSM2 through the EX, a long field session on the tool battery, and the new Suspects and Repair Plan
 screens on real cars. Real-world use so far is two cars, my 2002 Forester and a friend's 2003 Tahoe. The benchmarks
