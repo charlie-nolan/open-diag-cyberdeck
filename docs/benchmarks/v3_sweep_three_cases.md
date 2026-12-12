@@ -74,7 +74,7 @@ judge miss · audit miss · 1504 tokens · manual citations 13
 
 
 
-### ****4B stock Qwen3-4B****
+### ==== 4B stock Qwen3-4B ====
 
 judge #2 · audit #2 · 1166 tokens · manual citations 11
 
@@ -153,7 +153,7 @@ judge #1 · audit #1 · 1166 tokens · manual citations 14
 **Symptoms:** misfire occurring at the low RPM range (0-3k) (cold start, then warms up and stops misfiring but SES light remains on)  
 **What fixed it (owner-confirmed, never shown to the model):** replaced ESS (eccentric shaft sensor) and valve cover gasket
 
-### ****1.7B stock Qwen3-1.7B****
+### ==== 1.7B stock Qwen3-1.7B ====
 
 judge miss · audit miss · 579 tokens · manual citations 2
 
@@ -216,7 +216,7 @@ judge #3 · audit #3 · 1391 tokens · manual citations 2
 - **3. Cylinder 5 intake or fuel delivery** (repair: Repair or replace the confirmed faulty component.)
 
 
-### ****4B stock Qwen3-4B****
+### ==== 4B stock Qwen3-4B ====
 
 judge #2 · audit #2 · 1299 tokens · manual citations 1
 
@@ -295,7 +295,7 @@ judge miss · audit miss · 1140 tokens · manual citations 3
 **Symptoms:** stutter/shudder while driving; CEL on  
 **What fixed it (owner-confirmed, never shown to the model):** replaced coil pack with Import Direct brand
 
-### ****1.7B stock Qwen3-1.7B****
+###  ==== 1.7B stock Qwen3-1.7B ====
 
 judge #2 · audit #2 · 539 tokens · manual citations 0
 
@@ -358,7 +358,7 @@ judge #1 · audit #1 · 1285 tokens · manual citations 1
 - **3. Fuel delivery / injector / fuel pressure** (repair: Repair or replace the faulty injector, wiring, or fuel delivery section.)
 
 
-### ****4B stock Qwen3-4B****
+### ==== 4B stock Qwen3-4B ====
 
 judge #2 · audit #2 · 1195 tokens · manual citations 2
 
