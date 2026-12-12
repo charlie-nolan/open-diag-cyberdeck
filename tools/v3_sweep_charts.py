@@ -163,8 +163,8 @@ def chart_full(d, out):
     if "full_140" not in d:
         return
     ms = d["full_140"]["models"]
-    fig, ax = plt.subplots(figsize=(10.5, 5.2), dpi=160)
-    fig.subplots_adjust(left=0.07, right=0.98, top=0.8, bottom=0.17)
+    fig, ax = plt.subplots(figsize=(1.2 * len(ms) + 2, 5.4), dpi=160)
+    fig.subplots_adjust(left=0.06, right=0.99, top=0.8, bottom=0.17)
     x = range(len(ms))
     bars = (("rag_top3", DARK, "top 3, with evidence"), ("norag_top3", LIGHT, "top 3, model alone"),
             ("rag_top1", ORANGE, "#1, with evidence"))
@@ -175,11 +175,11 @@ def chart_full(d, out):
             ax.text(xi, m[key] + 1.2, str(m[key]), ha="center", fontsize=8)
     ax.set_xticks(list(x))
     ax.set_xticklabels([f"{m['label']}\n{m['rag_s']} s" for m in ms], fontsize=9)
-    ax.set_ylim(0, 105)
+    ax.set_ylim(0, 118)
     ax.set_ylabel("cases out of 140")
     frame(ax)
     ax.legend(frameon=False, fontsize=8.5, ncol=3, loc="upper left")
-    title(fig, "Full 140-case test: tuned 1.7B against the 4B",
+    title(fig, "Full 140-case test: every v3 blend against stock and v2",
           "owner's fix found by each model; seconds per answer with evidence under each label (RTX 3070, Q8_0)")
     save(fig, out, "v3_full140_1p7b_vs_4b.png")
 

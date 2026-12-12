@@ -1,7 +1,7 @@
 # v3 training and the blend sweep (Qwen3-1.7B and Qwen3-4B, 2026-12-11)
 
 This page explains how the v3 models were trained, how a blend sweep picks the mix of SFT and DPO weights, and
-what the first tests found. It follows the v2 pipeline in [FINETUNING_PIPELINE.md](FINETUNING_PIPELINE.md).
+what the tests found. It follows the v2 pipeline in [FINETUNING_PIPELINE.md](FINETUNING_PIPELINE.md).
 
 Detail pages:
 
@@ -23,10 +23,13 @@ Detail pages:
 - **On the 4B, more DPO trades #1 for top-3.** At w 0.7-0.85 the fix is in the top 3 on 8-9 of 10 cases (v2's
   Soup: 6), but at #1 on only 1 (v2's Soup: 4). Broad, merged suspects explain most of the gain.
 - **Stock 4B still invents numbers** (13 unsupported specs in 10 answers). No tuned model wrote more than one.
-- **The full 140-case test confirms it.** With the app's evidence, the 1.7B at w 0.5 found the owner's fix in the
-  top 3 on 91 of 140 (v2's 4B Soup: 90, stock 4B: 91) in 9.3 s per answer against 14.5 s. Working alone, it found 67
-  against the Soup's 60, but the 4B still ranks the fix #1 far more often without evidence (36 against 23).
-  [Details below.](#full-140-case-test-of-the-17b)
+- **The full 140-case test settles the picks.** With the app's evidence, the 1.7B at w 0.5 found the owner's fix
+  in the top 3 on 91 of 140 (v2's 4B Soup: 90) in 9.3 s per answer against 14.5 s. **The 4B at w 0.3 is the best
+  model overall:** 98 in the top 3 and 46 at #1 with evidence, both the highest of any model, and 69 / 32 working
+  alone. [Details below.](#full-140-case-test)
+- **Qwen4-35B with its model-card settings** found 9 of the first 10 against 8 for the 4B Soup and 7 for the 1.7B,
+  but ranked the fix #1 less often than the Soup and took about 2.5 minutes per answer.
+  [Details below.](#qwen4-35b-on-the-first-10)
 
 ![Owner's fix found, by blend weight](benchmarks/v3_sweep_by_blend.png)
 
@@ -152,48 +155,76 @@ extra 500 tokens is roughly another minute on the NPU.
 
 For the deck:
 
-- **1.7B at w 0.5 as the default model.** It matches the 4B Soup on the full 140 with evidence, beats it on top-3
-  without evidence, invents numbers almost never (2 in 140 answers), and runs about a third faster on the PC and
-  about twice as fast on the NPU. It wants the longer 2,000-token cap: 47 of its 140 answers ran past 1,300.
-- **4B v2 Soup as the "think harder" model.** Without evidence it ranks the fix #1 on 36 cases against the 1.7B's
-  23, so it is the better choice when the make database is thin or the case is unusual. Both fit in the Orange Pi
-  5's 16 GB at once, so the app can switch between them without reloading.
-- **No v3 4B blend replaces the v2 Soup yet.** On the sweep they listed the fix more often but ranked it #1 less,
-  wrote much longer answers and merged parts into broad suspects. They haven't had the full 140.
+- **1.7B at w 0.5 as the default model.** It matches the old 4B Soup on the full 140 with evidence, beats it on
+  top-3 without evidence, invents numbers almost never (2 in 140 answers), and runs about a third faster on the PC
+  and about twice as fast on the NPU. It wants the longer 2,000-token cap: 47 of its 140 answers ran past 1,300.
+- **4B at w 0.3 as the "think harder" model, replacing the v2 Soup.** It is the only model that improves both
+  numbers that matter with evidence: 98 in the top 3 (Soup 90) and 46 at #1 (Soup 42). Without evidence it finds
+  69 against 60, though it ranks #1 a little less (32 against 36). Both deck models fit in the Orange Pi 5's 16 GB
+  at once, so the app can switch between them without reloading.
+- **Higher-DPO 4B blends are not worth it.** w 0.5 and w 0.7 list the fix in the top 3 even more often (102-103),
+  but their #1 count drops to 31-35, they are slower, and 104-126 of their 140 answers ran past 1,300 tokens. They
+  catch more by naming broad, merged suspects.
 
-## Full 140-case test of the 1.7B
+## Full 140-case test
 
-The three best 1.7B blends from the sweep plus stock Qwen3-1.7B ran all 140 held-out cases, with and without the
-app's evidence, at a 2,000-token cap. The 4B rows are the v2 benchmark runs (1,300-token cap; stock 4B was cut off on
-49 of its 140 answers, which costs it a little).
+Every 1.7B blend and the three most promising 4B blends ran all 140 held-out cases, with and without the app's
+evidence, at a 2,000-token cap. The stock 4B and v2 Soup rows are the v2 benchmark runs (1,300-token cap; stock 4B
+was cut off on 49 of its 140 answers, which costs it a little; the Soup was cut off on 9).
 
 ![Full 140-case test](benchmarks/v3_full140_1p7b_vs_4b.png)
 
-| | top 3, with evidence | #1, with evidence | top 3, model alone | #1, model alone | s per answer | invented numbers (answers) | first check from the manual |
+| | top 3, with evidence | #1, with evidence | top 3, model alone | #1, model alone | s per answer | invented numbers | answers over 1,300 tokens |
 |---|---|---|---|---|---|---|---|
-| 1.7B stock | 71 | 44 | 38 | 21 | 4.9 | 38 (23) | 14 |
-| 1.7B w 0 (SFT) | 85 | 43 | 54 | 22 | 8.1 | 0 | 82 |
-| 1.7B w 0.3 | 89 | 44 | 54 | 22 | 9.5 | 1 (1) | 82 |
-| **1.7B w 0.5** | **91** | 42 | **67** | 23 | 9.3 | 2 (2) | 85 |
-| 4B v2 Soup | 90 | 42 | 60 | 36 | 14.5 | 0 | 92 |
-| 4B stock | 91 | 40 | 56 | 18 | 17.7 | 273 (104) | 68 |
+| 1.7B stock | 71 | 44 | 38 | 21 | 4.9 | 38 | 9 |
+| 1.7B w 0 (SFT) | 85 | 43 | 54 | 22 | 8.1 | 0 | 16 |
+| 1.7B w 0.3 | 89 | 44 | 54 | 22 | 9.5 | 1 | 55 |
+| **1.7B w 0.5** | **91** | 42 | **67** | 23 | 9.3 | 2 | 47 |
+| 1.7B w 0.7 (Soup_v3) | 92 | 37 | 62 | 21 | 9.8 | 1 | 71 |
+| 1.7B w 0.85 | 89 | 38 | 66 | 35 | 9.8 | 2 | 73 |
+| 1.7B w 1.0 (DPOv3) | 86 | 41 | 56 | 23 | 10.3 | 8 | 82 |
+| 4B stock | 91 | 40 | 56 | 18 | 17.7 | 273 | (capped) |
+| 4B v2 Soup | 90 | 42 | 60 | 36 | 14.5 | 0 | (capped) |
+| **4B w 0.3** | **98** | **46** | 69 | 32 | 17.9 | 3 | 43 |
+| 4B w 0.5 | 103 | 35 | 73 | 32 | 20.7 | 2 | 104 |
+| 4B w 0.7 (Soup_v3) | 102 | 31 | 70 | 35 | 22.1 | 1 | 126 |
 
 What it shows:
 
 - **Training made the 1.7B a different model.** Against stock 1.7B, w 0.5 adds 20 top-3 hits with evidence and 29
-  without, cuts invented numbers from 38 to 2, and starts six times as many first checks from the manual (85
-  against 14).
-- **With evidence, every tuned or large model lands in the same place** (85-91 in the top 3, 40-44 at #1). The
-  app's retrieval does a lot of the work, so the smaller model loses little.
-- **On its own, the 4B still knows more.** Its #1 count without evidence (36) is the biggest gap in the table.
-  That is what the "think harder" switch is for.
-- **The sweep's pick moved from w 0.3 to w 0.5.** On 10 cases w 0.3 led; on 140, w 0.5 is ahead on top-3 both with
-  and without evidence. That is the 10-case noise warned about above.
+  without, and cuts invented numbers from 38 to 2.
+- **DPO helps up to a point, then trades #1 for top-3.** On both sizes, top-3 rises with more DPO while #1 falls,
+  and answers get longer. The best balance is w 0.5 for the 1.7B and w 0.3 for the 4B.
+- **The 10-case sweep picked the right direction but not the right blend.** On 10 cases the 1.7B's w 0.3 led and
+  the 4B's high-DPO blends looked best; on 140, w 0.5 and w 0.3 respectively are the better choices.
+- **1.7B w 0.85 has an odd strength:** 35 at #1 without evidence, close to the old Soup. An audit of the cases where
+  it and w 0.5 disagreed found the edge mostly real (it names the specific part first more often), with some judge
+  noise and a few signs of DPO wobble (repeated suspects, vague names). With evidence, w 0.5 is better.
+
+## Qwen4-35B on the first 10
+
+Qwen4-35B-A3B (Q4, the PC "Home" model) was run on the first 10 of the 140 with evidence, three ways. The other rows
+are the same 10 cases from the full runs.
+
+| | top 3 | #1 | s per answer |
+|---|---|---|---|
+| Qwen4, thinking, model-card settings (temperature 1.0, top_p 0.95, top_k 20, presence 0), 16K thinking budget | **9** | 5 | 146 |
+| Qwen4, thinking, presence penalty 1.5, 16K budget | 8 | 5 | 173 |
+| Qwen4, thinking off (greedy) | 6 | 4 | 34 |
+| 4B v2 Soup | 8 | **7** | 13.5 |
+| 1.7B w 0.5 | 7 | 4 | 9.3 |
+
+- **Settings matter for Qwen4.** The model card's thinking settings beat a presence penalty of 1.5 (which
+  discourages repeating part names and citation tags) and beat thinking off. An earlier run with an 8K thinking
+  budget lost 3 of 10 answers to overruns; at 16K every answer finished, using 1.7K-11.9K tokens.
+- **Qwen4 lists the fix most often, the small tuned models rank it #1 as often or more**, at a tenth to a
+  twentieth of the time. Ten cases decide nothing; a full 140-case Qwen4 run is planned.
+- Home mode is being switched to the model-card settings with a 12K thinking budget and a 32K context.
 
 ## Limits
 
-- **Sample size.** 10 cases for the sweep, where differences of 1-2 cases are noise. 140 for the full 1.7B test,
-  where differences of about 6 cases or fewer are not meaningful.
+- **Sample size.** 10 cases for the sweep, where differences of 1-2 cases are noise. 140 for the full test, where
+  differences of about 6 cases or fewer are not meaningful. 10 for Qwen4.
 - **Two graders, one rule.** The gemma judge and the Claude audit use the same rule and agree on 95% of calls, but
   matching a part name to an owner's description still takes judgment.
 - **Hardware.** Scored on the PC at Q8. The deck runs RKLLM `W8A8_G128` on the RK3588 NPU, so results there may
