@@ -73,7 +73,7 @@ def stamp(text):
 
 def expand(text, refs):
     """The model's text with each id replaced by what it stands for (for the page-by-page source check)."""
-    return REF_RE.sub(lambda m: refs.get(m.group(1), m.group(0)) if m.group(1)[0] in "MO" else m.group(0), text or "")
+    return REF_RE.sub(lambda m: refs.get(m.group(1), m.group(0)) if m.group(1)[0] in "MOC" else m.group(0), text or "")
 
 
 def refs_from_prompt(prompt_text):
@@ -85,7 +85,7 @@ def refs_from_prompt(prompt_text):
     for m in re.finditer(r"(?m)^-\s*\[(W\d+)\]\s*([^:\n]+:\s*fixed in \d+ threads)", evidence):
         refs[m.group(1)] = m.group(2).strip()
     for oid in re.findall(r"\[(O\d+)\]", evidence):
-        refs.setdefault(oid, f"[{oid}]")
+        refs.setdefault(oid, f"[{oid}]")    # the link itself was replaced in the prompt; only the id is known
     return refs
 
 
@@ -165,12 +165,16 @@ def parse_suspects(text):
     text = re.sub(r"(?s)^.*</think>", "", text or "")
     blocks = re.split(r"(?m)^[\s#*_]*=+\s*\**\s*SUSPECT\s*\d+\s*[:.\-]?\s*([^\n=]*?)\s*\**\s*=+[\s*_]*$", text)
     out = []
-    rx = r"(?im)^[\s*_#-]*(" + "|".join(FIELDS) + r")\s*\**\s*:\s*"
+    names = "|".join(FIELDS)
+    # A field starts a line: 'WHY:', '**Why:**', '## REPAIR:'. Behind a list dash only the capitalised name counts
+    # ('- PARTS: ...'), so a test or evidence line such as '- Parts: none needed' stays inside its field.
+    rx = re.compile(rf"(?m)^[\s*_#]*(?:(?i:({names}))|-[\s*_#]*({names}))\s*\**\s*:[ \t*_]*")
     for name, body in zip(blocks[1::2], blocks[2::2]):
         d = {"name": name.strip(" *") or f"suspect {len(out) + 1}", "body": body.strip(), "state": STATES[0], "result": ""}
-        parts = re.split(rx, body)
-        for key, val in zip(parts[1::2], parts[2::2]):
-            d[key.upper()] = val.strip()
+        hits = list(rx.finditer(body))
+        for i, m in enumerate(hits):
+            end = hits[i + 1].start() if i + 1 < len(hits) else len(body)
+            d[(m.group(1) or m.group(2)).upper()] = body[m.end():end].strip()
         out.append(d)
     return out
 
@@ -265,7 +269,8 @@ def line_source(line, given, refs=None):
 
 def _refs_shown(line, refs):
     """' [M1] = the page tag' for each id on the line, so the mechanic sees the page or link itself."""
-    return "; ".join(f"[{i}] = {refs[i]}" for i in dict.fromkeys(REF_RE.findall(line)) if i in (refs or {}))
+    return "; ".join(f"[{i}] = {refs[i]}" for i in dict.fromkeys(REF_RE.findall(line))
+                     if i in (refs or {}) and refs[i] != f"[{i}]")      # a link rebuilt from a prompt has no target
 
 
 def checked_line(line, given, refs, colours):
@@ -405,9 +410,15 @@ def issues_text(confirmed, note=""):
     return "\n".join(out)
 
 
+# Tool nouns. Words that are also instructions or places are only taken in their tool sense: 'press' as a machine
+# ('hydraulic press', 'press tool'), not 'Press the release tab'; 'stand' as 'jack stand', not 'Stand the vehicle';
+# 'driver' as a tool, not 'driver side' / 'driver's seat'.
 TOOL_LINE = re.compile(r"(?i)\b(special tools?|ST\s*[:(]?\s*\d|socket|wrench|puller|installer|remover|gauge|tester|"
-                       r"scan tool|multimeter|voltmeter|ohmmeter|torque wrench|press|adapter|compressor|"
-                       r"jack|stand|pliers|driver)\b")
+                       r"scan tool|multimeter|voltmeter|ohmmeter|torque wrench|adapter|compressor|pliers|"
+                       r"(?:hydraulic|arbor|bench|shop)\s+press|press\s+(?:tool|plate)|"
+                       r"(?:jack|engine|axle|safety|support)\s+stands?|"
+                       r"(?<!press the )(?<!push the )jack(?!\s+up\b)|"
+                       r"(?:bearing|seal|bushing|pin|punch|impact|screw)\s*driver|driver(?!'s|s'|\s+(?:side|seat|door|window)))\b")
 
 
 def tools_from_manual(pages):
@@ -445,6 +456,11 @@ _LABOR_ABBREV = {
 }
 
 
+def _word_re(w):
+    """w as a whole word (or its plural): 'cat' finds 'cat' / 'cats', never 'indicator' or 'lubricate'."""
+    return re.compile(rf"(?<![a-z0-9]){re.escape(w)}(?:s|es)?(?![a-z0-9])")
+
+
 def _labor_query(con, words, model=None, year=None):
     sql = ("SELECT DISTINCT l.operation, l.hours FROM labor l WHERE l.hours IS NOT NULL AND "
            + " AND ".join("lower(l.operation) LIKE ?" for _ in words))
@@ -453,7 +469,16 @@ def _labor_query(con, words, model=None, year=None):
         sql += (" AND l.section_id IN (SELECT sv.section_id FROM section_vehicle sv JOIN vehicle v "
                 "ON v.id = sv.vehicle_id WHERE v.model = ? AND v.year = ?)")
         args += [model, year]
-    return con.execute(sql + " LIMIT 200", args).fetchall()
+    rows = con.execute(sql + " LIMIT 2000", args).fetchall()          # LIKE only narrows; words are matched below
+    res = [_word_re(w) for w in words]
+    return [r for r in rows if all(rx.search((r[0] or "").lower()) for rx in res)]
+
+
+def _labor_rank(op, words):
+    """Best match first: fewest words in the operation that the job didn't ask for, then the shorter name."""
+    ow = [w for w in re.findall(r"[a-z0-9]+", op.lower()) if w not in _LABOR_FILLER]
+    extra = sum(1 for w in ow if not any(_word_re(q).fullmatch(w) for q in words))
+    return (extra, len(op))
 
 
 def labor_ops(kb_db, term, model=None, year=None, limit=4):
@@ -464,8 +489,8 @@ def labor_ops(kb_db, term, model=None, year=None, limit=4):
     words = [w for w in raw_words if len(w) >= 3 or w in _LABOR_ABBREV]
     if not words or not kb_db or not os.path.isfile(os.path.expanduser(kb_db)):
         return []
-    candidates = [words]
-    for w in words:
+    candidates = []
+    for w in words:                     # the spelled-out names first: CHARM writes "Mass Air Flow", not "MAF"
         if w in _LABOR_ABBREV:
             rest = [x for x in words if x != w]
             for syn in _LABOR_ABBREV[w]:
@@ -473,19 +498,21 @@ def labor_ops(kb_db, term, model=None, year=None, limit=4):
                 candidates.append(cand)
                 if "sensor" in cand and len(cand) > 2:
                     candidates.append([x for x in cand if x != "sensor"])
-    rows = []
+    candidates.append(words)
+    rows, used = [], words
     try:
         con = sqlite3.connect(f"file:{os.path.expanduser(kb_db)}?mode=ro", uri=True)
         try:
             for cand in candidates:
                 rows = _labor_query(con, cand, model=model, year=year)
                 if rows:
+                    used = cand
                     break
         finally:
             con.close()
     except sqlite3.Error:
         return []
-    rows.sort(key=lambda r: len(r[0]))
+    rows.sort(key=lambda r: _labor_rank(r[0], used))
     return [f"{op}: {h:g} h [CHARM labor table]" for op, h in rows[:limit]]
 
 

@@ -54,5 +54,32 @@ class T(unittest.TestCase):
         self.assertIn("not found", F.report("Torque 99 N·m.", SRC))
 
 
+    # audit 2026-12-12
+    def test_one_letter_header_word_is_not_a_unit(self):
+        pg = "x\n[FSM: Wiring, p.4]\n| Connector A | Pin |\n| B9 | 12 |\n"
+        self.assertTrue(F.check("It should draw 12 A.", pg)[0])
+        self.assertFalse(F.check("It draws 12 A.", "x\n[FSM: Fuse]\n| Item | Current (A) |\n| fuse | 12 |\n")[0])
+
+    def test_case_reading_does_not_back_a_spec(self):
+        src = "CASE:\nfuel pressure 30 psi\n[FSM: Fuel, p.3]\nFuel pressure 284 - 314 kPa\n"
+        self.assertIn("only in the case", " ".join(F.check("The spec is 30 psi.", src)[0]))
+        self.assertFalse(F.check("You measured 30 psi.", src)[0])          # echoing the reading is fine
+
+    def test_thousands_comma_inch_degrees_and_sign(self):
+        self.assertFalse(F.check("Idle 1200 rpm.", "x\n[FSM: I]\nidle 1,200 rpm")[0])
+        self.assertEqual(F.values("0,5 V")[0][2], ((0.5, 1),))
+        self.assertTrue(F.check("Gap 0.060 in.", "x\n[FSM: Plug]\ngap 0.044 in")[0])
+        self.assertFalse(F.check('Gap 0.044".', "x\n[FSM: Plug]\ngap 0.044 in")[0])
+        self.assertFalse(F.values("put 10 in the tray"))
+        self.assertTrue(F.check("Set it to 15° BTDC.", "x\n[FSM: T]\nIgnition timing 10° ± 2° BTDC")[0])
+        self.assertFalse(F.check("Set it to 10° BTDC.", "x\n[FSM: T]\nIgnition timing 10° ± 2° BTDC")[0])
+        self.assertTrue(F.check("Trim at -10 %.", "x\n[FSM: F]\ntrim +10 %")[0])
+        self.assertFalse(F.check("Trim at -10 %.", "x\n[FSM: F]\ntrim ±10 %")[0])
+        self.assertEqual(F.values("10-20 %")[0][2], ((10.0, 0), (20.0, 0)))
+
+    def test_report_states_the_limit(self):
+        self.assertIn("not proof it belongs to the part", F.report("Tighten to 25 N·m.", SRC))
+
+
 if __name__ == "__main__":
     unittest.main()
