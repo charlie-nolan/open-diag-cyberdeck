@@ -41,8 +41,42 @@ def _sections(r, code, borrowed_from=None):
     return [b for b, _, _ in rows]
 
 
+def _step_row(cells):
+    """A chart row: a step number, then a step with words in it (a pin or connector table's '| 11 | 12 | 13 |...'
+    row is not a step)."""
+    return len(cells) >= 5 and cells[0].isdigit() and bool(re.search(r"[A-Za-z]", cells[1]))
+
+
+def _rows(body):
+    """{step number: (step, check, yes, no)} of one section body's step table."""
+    steps = {}
+    for line in body.splitlines():
+        s = line.strip()
+        if s.startswith("|") and not SEP_RE.match(s) and not s.startswith("| No. |"):
+            cells = [_clean(x) for x in s.strip("|").split("|")]
+            if _step_row(cells):
+                steps[int(cells[0])] = tuple(cells[1:5])
+    return steps
+
+
+def charts(bodies):
+    """The bodies grouped into separate charts. A long chart split over several sections continues its step
+    numbers; a section whose table starts again at step 1 with other text is another chart (an engine or model
+    variant both left in by the vehicle filter). -> [[body, ...], ...]"""
+    out, have = [], {}
+    for body in bodies:
+        rows = _rows(body)
+        restart = 1 in rows and 1 in have and rows[1] != have[1]
+        if not out or restart:
+            out.append([])
+            have = {}
+        out[-1].append(body)
+        have.update(rows)
+    return out
+
+
 def parse(bodies):
-    """(header lines, {step number: (step, check, yes, no)}) from the section bodies."""
+    """(header lines, {step number: (step, check, yes, no)}) from the section bodies of ONE chart (see charts())."""
     head, steps = [], {}
     for body in bodies:
         for line in body.splitlines():
@@ -51,7 +85,7 @@ def parse(bodies):
                 continue
             if s.startswith("|"):
                 cells = [_clean(x) for x in s.strip("|").split("|")]
-                if len(cells) >= 5 and cells[0].isdigit():
+                if _step_row(cells):
                     steps[int(cells[0])] = tuple(cells[1:5])
                 continue
             if s.startswith("### ") and ("DTC" in s and "—" in s):
@@ -75,7 +109,8 @@ def fetch(r, code, _seen=None):
     bodies = _sections(r, code, lent)
     if not bodies:
         return None
-    head, steps = parse(bodies)
+    groups = charts(bodies)
+    head, steps = parse(groups[0])          # the first chart only: never a mix of two variants' steps
     m = REFER_RE.search(" ".join(bodies))
     if not steps and m and m.group(1) not in seen:
         target = fetch(r, m.group(1), seen)
@@ -84,12 +119,17 @@ def fetch(r, code, _seen=None):
             return target
     title = re.search(r"DTC [PBCU]\d{4}[^\n(]*", bodies[0])
     return {"code": code, "title": _clean(title.group(0)) if title else code, "head": head, "steps": steps,
-            "via": None, "borrowed": ", ".join(lent)}
+            "via": None, "borrowed": ", ".join(lent), "other_charts": len(groups) - 1}
 
 
-def answered(steps, codes):
-    """{step: 'Yes'|'No'} for steps that only ask which codes the scan tool shows."""
+OR_RE = re.compile(r"[PBCU]\d{4}\s*,?\s*or\s+(?:DTC\s*)?[PBCU]\d{4}")
+
+
+def answered(steps, codes, own=()):
+    """{step: 'Yes'|'No'} for steps that only ask which codes the scan tool shows. own: the chart's own code(s)
+    (the code and the one whose page sent us here), which "any other DTC?" must not count as another code."""
     have = set(codes)
+    own = {c for c in ([own] if isinstance(own, str) else own or ()) if c}
     out = {}
     for n, (_, check, yes, no) in steps.items():
         if not re.search(r"\bindicate\b|\bdisplayed\b", check, re.I):
@@ -99,11 +139,17 @@ def answered(steps, codes):
             continue
         if re.search(r"any other DTC", check, re.I):
             mine = set(CODE_RE.findall(yes + " " + no))
-            out[n] = "Yes" if (have - mine if mine else len(have) > 1) else "No"
+            if own or mine:
+                out[n] = "Yes" if have - mine - own else "No"
+            else:
+                out[n] = "Yes" if len(have) > 1 else "No"
             continue
         listed = CODE_RE.findall(check)
         if listed and re.search(r"indicate DTC", check, re.I):
-            out[n] = "Yes" if all(c in have for c in listed) else "No"
+            # "P0107, P0108 or P1112?" asks for any one of them; "P0031 and P0037 at the same time?" for all.
+            # (Only "or" between codes counts: "Select Monitor or OBD-II scan tool" is the tool's name.)
+            test = any if OR_RE.search(check) else all
+            out[n] = "Yes" if test(c in have for c in listed) else "No"
     return out
 
 
@@ -143,10 +189,13 @@ def render(proc, codes, budget=3500):
              + (f"; from {proc['borrowed']}'s pages, same engine: this car's year has no code pages in the manual"
                 if proc.get("borrowed") else "")
              + ". Primary source: follow its steps in order.]"]
+    if proc.get("other_charts"):
+        lines.append(f"(The manual has {proc['other_charts']} more chart(s) for this code on this car, for another "
+                     "engine or equipment variant; this is the first. Check the manual's chart matches the car.)")
     lines += [_cut(h, 300) for h in proc["head"] if not h.upper().startswith(("WIRING DIAGRAM", "CAUTION"))][:6]
     if not steps:
         return _cut("\n".join(lines), budget)
-    ans = answered(steps, codes)
+    ans = answered(steps, codes, own=(proc.get("code"), proc.get("via")))
     path = path_from_scan(steps, ans)
     if path:
         lines.append("Answered from the scan (codes " + ", ".join(codes) + "): " + "; ".join(

@@ -166,5 +166,38 @@ class T(unittest.TestCase):
             self.assertEqual(hits, ["Mass Air Flow Sensor Replace: 0.5 h [CHARM labor table]"])
 
 
+    def test_audit_20261212(self):
+        # a test line '- Parts: ...' stays in TESTS; a capitalised '- PARTS:' is the field
+        t = ("=== SUSPECT 1: Vacuum leak ===\nWHY: w\nTESTS:\n1. smoke test: smoke / none (general practice, not in "
+             "manual)\n- Parts: none needed (case: note)\n**Repair:** fix it\n- PARTS: hose")
+        d = W.parse_suspects(t)[0]
+        self.assertIn("Parts: none needed", d["TESTS"])
+        self.assertEqual((d["REPAIR"], d["PARTS"]), ("fix it", "hose"))
+        # tool lines: nouns, not instructions
+        got = [ln for ln, _ in W.tools_from_manual(["[FSM: X]\nPress the release tab.\nRemove the driver side panel."
+                                                     "\nSupport the engine with a jack stand.\nUse a hydraulic press."])]
+        self.assertEqual(got, ["Support the engine with a jack stand.", "Use a hydraulic press."])
+        # card ids are expanded for the source check; a link id rebuilt from a prompt shows no fake target
+        self.assertEqual(W.expand("[C1]", {"C1": "[CARD x]"}), "[CARD x]")
+        self.assertEqual(W._refs_shown("a [O1]", {"O1": "[O1]"}), "")
+
+    def test_labor_whole_words(self):
+        import sqlite3
+        import tempfile
+        d = tempfile.mkdtemp()
+        db = os.path.join(d, "m.db")
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE labor (operation TEXT, hours REAL, section_id INTEGER)")
+        con.executemany("INSERT INTO labor VALUES (?,?,1)", [
+            ("Suspension > Lubricate > Chassis", 0.8), ("Maintenance > Indicator Reset", 0.2),
+            ("Exhaust > Catalytic Converter > Replace", 1.4), ("Steering > Tie Rod Boot", 1.5),
+            ("Engine > Piston Ring > Replace > One Cylinder", 15.0), ("Engine > Piston Ring > Replace", 14.0)])
+        con.commit()
+        con.close()
+        self.assertEqual(W.labor_ops(db, "cat"), ["Exhaust > Catalytic Converter > Replace: 1.4 h [CHARM labor table]"])
+        self.assertTrue(W.labor_ops(db, "piston ring")[0].startswith("Engine > Piston Ring > Replace: 14"))
+        self.assertFalse([x for x in W.labor_ops(db, "ring") if "Steering" in x])
+
+
 if __name__ == "__main__":
     unittest.main()

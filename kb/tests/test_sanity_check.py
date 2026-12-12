@@ -116,5 +116,15 @@ class TestSanity(unittest.TestCase):
         self.assertIn("mass air flow 0", flags[0]["item"])
 
 
+    def test_typed_units_and_thousands(self):   # audit 2026-12-12
+        vals = {k: v for k, v, _ in S.parse_live("ECT 210 F, RPM 1,200, speed 40 mph | MAP 14.5 psi")}
+        self.assertAlmostEqual(vals["ect"], 98.889, places=2)
+        self.assertEqual(vals["rpm"], 1200.0)
+        self.assertAlmostEqual(vals["speed"], 64.374, places=2)
+        self.assertAlmostEqual(vals["map"], 99.974, places=2)
+        self.assertFalse([f for f in S.check_live("ECT 210 F, RPM 1,200", self.r) if "ECT" in f["item"]])
+        self.assertTrue([f for f in S.check_live("ECT 210 C", self.r) if "ECT" in f["item"]])
+
+
 if __name__ == "__main__":
     unittest.main()

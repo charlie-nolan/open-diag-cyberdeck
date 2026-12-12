@@ -129,21 +129,50 @@ def check_codes(text, r):
     return flags
 
 
+# A typed reading's own unit, converted to the unit the checks use (_UNITS). A bare 'C'/'F' after a temperature is a
+# unit (the deck itself writes 'ECT 90 C'). Readings with no unit are taken as already in _UNITS' unit.
+_CONVERT = (
+    (r"°?\s*F\b|(?i:deg(?:rees)?\s*f\b|fahrenheit)", ("ect", "iat"), lambda v: (v - 32) * 5 / 9),
+    (r"(?i:mph|mi/h)\b", ("speed",), lambda v: v * 1.609344),
+    (r"(?i:psi)\b", ("map", "baro"), lambda v: v * 6.89476),
+    (r"(?i:in\.?\s*hg|inhg)\b", ("map", "baro"), lambda v: v * 3.38639),
+    (r"(?i:bar)\b", ("map", "baro"), lambda v: v * 100.0),
+    (r"mV\b", ("o2_b1s1_v", "o2_b1s2_v", "o2_b2s1_v", "o2_b2s2_v", "ecu_volts"), lambda v: v / 1000.0),
+)
+# Split readings at '|', ';' and commas, but not at a thousands comma ('RPM 1,200').
+_SEG = re.compile(r"[|;]|,(?!(?<=\d,)\d{3}(?!\d))")
+
+
+def _num(s):
+    return float(s.replace(",", ""))
+
+
+def _to_base(key, v, unit_text):
+    """v in the unit the checks use, from the unit typed after it (unit_text). (value, unit note or '')."""
+    for rx, keys, conv in _CONVERT:
+        if key in keys and re.match(rf"\s*(?:{rx})", unit_text):
+            return conv(v), unit_text.strip().split()[0]
+    return v, ""
+
+
 def parse_live(text):
-    """[(key, value, label as written)] for every reading in the line, ranges ('0.1-0.9 V') as two readings.
-    Unknown labels are skipped, never guessed."""
+    """[(key, value, label as written)] for every reading in the line, ranges ('0.1-0.9 V') as two readings, each
+    value in the unit the checks use (°F, mph, psi, inHg, mV converted). Unknown labels are skipped, never guessed."""
     out = []
-    for seg in re.split(r"[|;,]", text or ""):
+    num = r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+    for seg in _SEG.split(text or ""):
         s = seg.strip()
         low = s.lower()
         for lab in sorted(LABELS, key=len, reverse=True):
             if low.startswith(lab) and (len(low) == len(lab) or not low[len(lab)].isalpha()):
                 rest = s[len(lab):]
-                m = re.match(rf"\s*[:=]?\s*({_NUM})(?:\s*(?:-|–|to)\s*({_NUM}))?", rest)
+                m = re.match(rf"\s*[:=]?\s*({num})(?:\s*(?:-|–|to)\s*({num}))?", rest)
                 if m:
+                    tail = rest[m.end():]
                     for g in (m.group(1), m.group(2)):
                         if g is not None:
-                            out.append((LABELS[lab], float(g), s))
+                            v, _ = _to_base(LABELS[lab], _num(g), tail)
+                            out.append((LABELS[lab], round(v, 3), s))
                 break
     return out
 
