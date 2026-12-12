@@ -10,7 +10,7 @@ Quoted manual text inside the answers is replaced with `[manual quote removed]`:
 **Symptoms:** stalls when stopped (sometimes); rpm's bounce up and down (when idle)  
 **What fixed it (owner-confirmed, never shown to the model):** replaced the vtec solenoid gasket
 
-### ****1.7B stock Qwen3-1.7B****
+### ==== 1.7B stock Qwen3-1.7B ====
 
 judge #2 · audit #2 · 441 tokens · manual citations 4
 
