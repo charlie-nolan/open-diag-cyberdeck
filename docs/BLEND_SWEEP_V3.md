@@ -27,9 +27,10 @@ Detail pages:
   in the top 3 on 91 of 140 (v2's 4B Soup: 90) in 9.3 s per answer against 14.5 s. **The 4B at w 0.3 is the best
   model overall:** 98 in the top 3 and 46 at #1 with evidence, both the highest of any model, and 69 / 32 working
   alone. [Details below.](#full-140-case-test)
-- **Qwen4-35B with its model-card settings** found 9 of the first 10 against 8 for the 4B Soup and 7 for the 1.7B,
-  but ranked the fix #1 less often than the Soup and took about 2.5 minutes per answer.
-  [Details below.](#qwen4-35b-on-the-first-10)
+- **Qwen4-35B (the PC model) is the strongest overall, mostly on its own knowledge.** On the full 140 with its
+  model-card settings it found 101 in the top 3 and 50 at #1 with evidence, a few cases ahead of the tuned 4B, and
+  95 / 42 working alone, far ahead of every small model. It takes about 2.5 minutes per answer against 18 s, and it
+  wrote 18 unsupported numbers where the tuned models wrote 2-3. [Details below.](#qwen4-35b)
 
 ![Owner's fix found, by blend weight](benchmarks/v3_sweep_by_blend.png)
 
@@ -168,7 +169,7 @@ For the deck:
 
 ## Full 140-case test
 
-Every 1.7B blend and the three most promising 4B blends ran all 140 held-out cases, with and without the app's
+Every 1.7B blend, the three most promising 4B blends and Qwen4-35B ran all 140 held-out cases, with and without the app's
 evidence, at a 2,000-token cap. The stock 4B and v2 Soup rows are the v2 benchmark runs (1,300-token cap; stock 4B
 was cut off on 49 of its 140 answers, which costs it a little; the Soup was cut off on 9).
 
@@ -188,6 +189,7 @@ was cut off on 49 of its 140 answers, which costs it a little; the Soup was cut 
 | **4B w 0.3** | **98** | **46** | 69 | 32 | 17.9 | 3 | 43 |
 | 4B w 0.5 | 103 | 35 | 73 | 32 | 20.7 | 2 | 104 |
 | 4B w 0.7 (Soup_v3) | 102 | 31 | 70 | 35 | 22.1 | 1 | 126 |
+| Qwen4-35B (thinking, 16K budget) | **101** | **50** | **95** | **42** | 159 | 18 | (thinking) |
 
 What it shows:
 
@@ -201,10 +203,14 @@ What it shows:
   it and w 0.5 disagreed found the edge mostly real (it names the specific part first more often), with some judge
   noise and a few signs of DPO wobble (repeated suspects, vague names). With evidence, w 0.5 is better.
 
-## Qwen4-35B on the first 10
+## Qwen4-35B
 
-Qwen4-35B-A3B (Q4, the PC "Home" model) was run on the first 10 of the 140 with evidence, three ways. The other rows
-are the same 10 cases from the full runs.
+Qwen4-35B-A3B (Q4, the PC "Home" model) first ran on the first 10 cases three ways, to find the right settings,
+then on all 140 with the winner.
+
+### Settings check on the first 10
+
+The other rows are the same 10 cases from the full runs.
 
 | | top 3 | #1 | s per answer |
 |---|---|---|---|
@@ -216,15 +222,32 @@ are the same 10 cases from the full runs.
 
 - **Settings matter for Qwen4.** The model card's thinking settings beat a presence penalty of 1.5 (which
   discourages repeating part names and citation tags) and beat thinking off. An earlier run with an 8K thinking
-  budget lost 3 of 10 answers to overruns; at 16K every answer finished, using 1.7K-11.9K tokens.
-- **Qwen4 lists the fix most often, the small tuned models rank it #1 as often or more**, at a tenth to a
-  twentieth of the time. Ten cases decide nothing; a full 140-case Qwen4 run is planned.
-- Home mode is being switched to the model-card settings with a 12K thinking budget and a 32K context.
+  budget lost 3 of 10 answers to overruns; at 16K every answer finished.
+- Home mode now uses the model-card settings with a larger thinking budget and a 32K context.
+
+### Full 140 at the model-card settings
+
+| | top 3, with evidence | #1, with evidence | top 3, model alone | #1, model alone | s per answer | invented numbers (answers) |
+|---|---|---|---|---|---|---|
+| **Qwen4-35B** | **101** | **50** | **95** | **42** | 159 | 18 (15) |
+| 4B w 0.3 | 98 | 46 | 69 | 32 | 17.9 | 3 |
+| 1.7B w 0.5 | 91 | 42 | 67 | 23 | 9.3 | 2 |
+| 4B v2 Soup | 90 | 42 | 60 | 36 | 14.5 | 0 |
+
+- **With the app's evidence, the tuned 4B is nearly level.** Qwen4 is 3 cases ahead on top-3 and 4 on #1, inside
+  the noise for 140 cases, at nine times the time per answer.
+- **Without evidence, Qwen4 is in a different class**: 95 in the top 3 against 67-69 for the best small models.
+  Its general knowledge is far larger, which matters when the make database is thin.
+- **The tuned models are more careful with numbers.** Qwen4 wrote 18 specs, torques or part numbers that no supplied
+  page supports, across 15 answers. The tuned 1.7B and 4B wrote 2-3 in 140, the result of filtering every training
+  answer through the app's faithfulness check.
+- Qwen4 averaged 5,800 generated tokens per answer with evidence (thinking plus answer), with no overruns at the
+  16K budget.
 
 ## Limits
 
 - **Sample size.** 10 cases for the sweep, where differences of 1-2 cases are noise. 140 for the full test, where
-  differences of about 6 cases or fewer are not meaningful. 10 for Qwen4.
+  differences of about 6 cases or fewer are not meaningful.
 - **Two graders, one rule.** The gemma judge and the Claude audit use the same rule and agree on 95% of calls, but
   matching a part name to an owner's description still takes judgment.
 - **Hardware.** Scored on the PC at Q8. The deck runs RKLLM `W8A8_G128` on the RK3588 NPU, so results there may

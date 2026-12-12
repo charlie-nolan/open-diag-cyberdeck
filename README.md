@@ -530,6 +530,10 @@ Every README and guide in the repo, in one place.
 | [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md) | First fine-tuning results, and why they deserve caution |
 | [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md) | v2 fine-tune on 140 held-out repairs: zero invented numbers, DPO finding |
 | [docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md) | Why Qwen4 is the PC model |
+| [docs/BLEND_SWEEP_V3.md](docs/BLEND_SWEEP_V3.md) | v3 training, the SFT/DPO blend sweep, and every model (1.7B, 4B, Qwen4) on 140 held-out repairs |
+| [docs/benchmarks/v3_sweep_judge.md](docs/benchmarks/v3_sweep_judge.md) | Blend sweep: per-case judge ranks |
+| [docs/benchmarks/v3_sweep_claude_audit.md](docs/benchmarks/v3_sweep_claude_audit.md) | Blend sweep: second grade, manual and database use, invented numbers |
+| [docs/benchmarks/v3_sweep_three_cases.md](docs/benchmarks/v3_sweep_three_cases.md) | Blend sweep: three cases side by side across every model |
 | [docs/BUILD_ESTIMATES.md](docs/BUILD_ESTIMATES.md) | Rough time and disk size for a single-car build |
 | [docs/DESIGN_HISTORY.md](docs/DESIGN_HISTORY.md) | How the design evolved: dead ends and key decisions |
 | [app/VIN_DECODING.md](app/VIN_DECODING.md) | How a VIN picks the car and its database |
