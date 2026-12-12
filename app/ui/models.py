@@ -19,8 +19,8 @@ class ThinkingDeepModel(OpenAICompatModel):
     presence_penalty 0, whatever temperature the caller asks for (/wildcard included). The thinking streams
     to the screen; the text handed back is the answer after </think>, so callers see what they saw before.
     Thinking tokens count against max_tokens, so THINK_BUDGET is added; the total stays inside the server's context
-    (CTX, the 16k context the server runs with) after a rough prompt estimate. The card asks for long outputs; 16k is the limit here."""
-    THINK_BUDGET, CTX = 1536, 16384
+    (CTX, the 32k context of llama-server -c 32768) after a rough prompt estimate. The card asks for long outputs; 32k is the limit here."""
+    THINK_BUDGET, CTX = 12288, 32768
     NEXT_CALL = {}
 
     def __init__(self, *a, **k):
@@ -29,6 +29,8 @@ class ThinkingDeepModel(OpenAICompatModel):
         self.default_effort = k.get("effort") or ""
         tb = k.get("think_budget")
         self.default_think_budget = self.THINK_BUDGET if tb is None else int(tb)
+        if k.get("ctx"):
+            self.CTX = int(k["ctx"])
 
     def generate(self, prompt, on_token, keep_history=False, max_new_tokens=None, temperature=None):
         t = 1.0
@@ -118,14 +120,15 @@ class ModelManager:
         self.pc_why = ""
         self.pc_names[role] = have[0]
         system = FAST_SYSTEM if role == "fast" else DEEP_SYSTEM
-        temp = {"fast": 0.4, "deep": 0.1, "think": 0.6}[role]
-        opts = ({"top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": self.cfg.get("think_presence_penalty", 1.5)}
-                if role == "think" else {})
+        temp = {"fast": 0.4, "deep": 0.1, "think": 1.0}[role]
+        opts = ({"top_p": 0.95, "top_k": 20, "min_p": 0.0,
+                 "presence_penalty": self.cfg.get("home_llamacpp_presence_penalty", 0.0)} if role == "think" else {})
         if role == "deep" and self.cfg.get("home_llamacpp_think_deep", True):
             return ThinkingDeepModel(have[0], system_prompt=system, url=url, key_env="", temperature=temp,
                                      enable_thinking=True, template_kwargs=True,
                                      effort=self.cfg.get("home_llamacpp_effort", "low"),
-                                     think_budget=self.cfg.get("home_llamacpp_think_budget", 1536))
+                                     think_budget=self.cfg.get("home_llamacpp_think_budget", 12288),
+                                     ctx=self.cfg.get("home_llamacpp_ctx", 32768))
         return OpenAICompatModel(have[0], system_prompt=system, url=url, key_env="", temperature=temp,
                                  enable_thinking=role == "think", template_kwargs=True, options=opts)
 

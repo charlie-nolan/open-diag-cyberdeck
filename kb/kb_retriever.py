@@ -203,6 +203,7 @@ class Retriever:
                 sql += " AND engine=?"
                 args.append(engine)
             self.vehicle_ids = [r[0] for r in self.db.execute(sql, args)] or None
+        self.borrowed = self._borrowed()
 
     def _strip_car(self, text):
         """'2011 Legacy C0054' -> 'C0054' when this Retriever is already scoped to the 2011 Legacy: the year and
@@ -234,9 +235,24 @@ class Retriever:
         return (f" AND {col} IN (SELECT section_id FROM section_vehicle WHERE vehicle_id IN ({q}))",
                 list(self.vehicle_ids))
 
-    def _fmt(self, path, page, body, chars, kind="fsm"):
+    def _borrowed(self):
+        """{section_id: 'the 2012 CR V'} for code pages this car only has from a neighbour year (build step
+        `borrow`), so every page shown from one says whose page it is."""
+        if not self.vehicle_ids:
+            return {}
+        q = ",".join("?" * len(self.vehicle_ids))
+        try:
+            rows = self.db.execute(f"SELECT b.section_id, v.year, v.model FROM vehicle_borrow b JOIN vehicle v ON "
+                                   f"v.id=b.donor_id WHERE b.vehicle_id IN ({q})", list(self.vehicle_ids)).fetchall()
+        except sqlite3.OperationalError:
+            return {}
+        return {sid: f"the {year} {model}" for sid, year, model in rows}
+
+    def _fmt(self, path, page, body, chars, kind="fsm", sid=None):
         src = "CHARM" if kind == "charm" else "FSM"
-        tag = f"[{src}: {path}" + (f", p.{page}]" if page else "]")
+        donor = getattr(self, "borrowed", {}).get(sid)
+        tag = (f"[{src}: {path}" + (f", p.{page}" if page else "")
+               + (f"; page of {donor}, same engine: this year has no code pages in the manual" if donor else "") + "]")
         return f"{tag}\n{body[:chars]}"
 
     def _row(self, section_id):
@@ -246,7 +262,7 @@ class Retriever:
 
     def section(self, section_id, chars=4000):
         row = self._row(section_id)
-        return self._fmt(*row[:3], chars, row[3]) if row else ""
+        return self._fmt(*row[:3], chars, row[3], sid=section_id) if row else ""
 
     def refs(self, section_id):
         """Sections this one points to with <Ref. to ...>: [(ref_text, section_id or None)]."""
@@ -263,20 +279,20 @@ class Retriever:
                 out.append(f"[DTC] {code}: {row[0]}")
             vf, args = self._veh_filter()
             secs = self.db.execute(
-                "SELECT s.path, s.page, s.body, doc.kind FROM dtc_procedure d JOIN section s ON s.id=d.section_id "
+                "SELECT s.path, s.page, s.body, doc.kind, s.id FROM dtc_procedure d JOIN section s ON s.id=d.section_id "
                 f"JOIN doc ON doc.id=s.doc_id WHERE d.code=?{vf} GROUP BY s.id ORDER BY doc.kind='charm', s.id",
                 [code] + args).fetchall()
             proc = _proc.fetch(self, code) if _proc is not None and chars > 0 else None
             if proc and proc["steps"]:
                 out.append(_proc.render(proc, [code], budget=chars))
                 return "\n".join(out)
-            if any(kind != "charm" for *_, kind in secs):
+            if any(r[3] != "charm" for r in secs):
                 secs = [r for r in secs if r[3] != "charm"]
             used = 0
-            for path, page, body, kind in secs:
+            for path, page, body, kind, sid in secs:
                 if used >= chars:
                     break
-                out.append(self._fmt(path, page, body, chars - used, kind))
+                out.append(self._fmt(path, page, body, chars - used, kind, sid=sid))
                 used += len(body)
             return "\n".join(out)
 
@@ -434,7 +450,7 @@ class Retriever:
                 if base in seen:
                     continue
                 seen.add(base)
-                out.append(self._fmt(path, page, body, chars, kind))
+                out.append(self._fmt(path, page, body, chars, kind, sid=sid))
                 if len(out) == k:
                     break
             return out

@@ -56,6 +56,15 @@ class Session:
             return self._db.execute("INSERT INTO visit (vin, started, updated, vehicle, case_json) VALUES (?,?,?,?,?)",
                                     (vin, now, now, vehicle, json.dumps(case))).lastrowid
 
+    def visit_car(self, visit_id):
+        """(file key, vehicle text) of a saved visit, or ("", "") when there is no such visit."""
+        try:
+            with self._lock:
+                r = self._db.execute("SELECT vin, vehicle FROM visit WHERE id=?", (int(visit_id),)).fetchone()
+        except (TypeError, ValueError):
+            return "", ""
+        return (r[0] or "", r[1] or "") if r else ("", "")
+
     def visits(self, vin, exclude=None):
         """[(id, started, vehicle, case dict)] for this VIN, newest first."""
         with self._lock:

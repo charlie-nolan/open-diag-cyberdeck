@@ -450,7 +450,8 @@ class RecordsScreen:
         """Empty the case fields (the car stays). The old case is kept for LOAD LAST CASE."""
         old = {k: self.session.get(k) for k in self.CASE_KEYS}
         if any(old.values()):
-            self.session.set("prev_case", json.dumps(dict(old, visit_id=self.session.get("visit_id"))))
+            car = {k: self.session.get(k) for k in ("vehicle", "vehicle_info")}
+            self.session.set("prev_case", json.dumps(dict(old, visit_id=self.session.get("visit_id"), **car)))
         for k in self.CASE_KEYS:
             self.session.set(k, "")
         self.session.set("visit_id", "")
@@ -465,17 +466,32 @@ class RecordsScreen:
         if not old:
             self._say(self.txt_intake, "[!] No earlier case saved.", T.AMBER)
             return
+        car = {k: old[k] for k in ("vehicle", "vehicle_info") if old.get(k)}
+        if "vehicle_info" not in car and old.get("visit_id"):
+            key, vehicle = self.session.visit_car(old["visit_id"])
+            try:
+                here = self._file_key(json.loads(self.session.get("vehicle_info") or "{}"))
+            except ValueError:
+                here = ""
+            if key and key != here:
+                self._say(self.txt_intake, f"[!] The last case was for {vehicle or key}, not the car on screen. Pick that "
+                          "car on Intake first, then tap LOAD LAST CASE.", T.AMBER)
+                return
         self._lookup_gen = getattr(self, "_lookup_gen", 0) + 1
         self._case_gen = getattr(self, "_case_gen", 0) + 1
         self._clear_case()
         for k in self.CASE_KEYS:
             self.session.set(k, old.get(k, ""))
+        for k, v in car.items():
+            self.session.set(k, v)
         self.session.set("visit_id", old.get("visit_id", ""))
         self._load_case()
         self.chat_started = False
         self.txt_intake.clear()
-        self._say(self.txt_intake, "[*] Last case loaded.", T.MUTED)
+        self._say(self.txt_intake, "[*] Last case loaded" + (f" with its car: {car['vehicle']}." if car.get("vehicle") else "."),
+                  T.MUTED)
         self.last_case = self._store_case(keep_results=True)
+        self._show_past_visits(self._file_key(json.loads(self.session.get("vehicle_info") or "{}")))
 
     def act_new_case(self):
         if self._guard_active_drive():

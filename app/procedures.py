@@ -25,16 +25,20 @@ def _clean(text):
     return re.sub(r"[ \t]+", " ", text).strip(" ;")
 
 
-def _sections(r, code):
+def _sections(r, code, borrowed_from=None):
     """Section bodies for code in the manual's order (CHARM's copy only when there is no FSM one)."""
     vf, args = r._veh_filter() if hasattr(r, "_veh_filter") else ("", [])
     rows = r.db.execute(
-        "SELECT s.body, doc.kind FROM dtc_procedure d JOIN section s ON s.id=d.section_id "
+        "SELECT s.body, doc.kind, s.id FROM dtc_procedure d JOIN section s ON s.id=d.section_id "
         f"JOIN doc ON doc.id=s.doc_id WHERE d.code=?{vf} GROUP BY s.id ORDER BY doc.kind='charm', s.id",
         [code] + list(args)).fetchall()
-    if any(kind != "charm" for _, kind in rows):
+    if any(kind != "charm" for _, kind, _ in rows):
         rows = [x for x in rows if x[1] != "charm"]
-    return [b for b, _ in rows]
+    lent = getattr(r, "borrowed", {}) or {}
+    donors = sorted({lent[s] for _, _, s in rows if s in lent})
+    if borrowed_from is not None:
+        borrowed_from.extend(donors)
+    return [b for b, _, _ in rows]
 
 
 def parse(bodies):
@@ -67,7 +71,8 @@ def fetch(r, code, _seen=None):
         return None
     seen = _seen or set()
     seen.add(code)
-    bodies = _sections(r, code)
+    lent = []
+    bodies = _sections(r, code, lent)
     if not bodies:
         return None
     head, steps = parse(bodies)
@@ -79,7 +84,7 @@ def fetch(r, code, _seen=None):
             return target
     title = re.search(r"DTC [PBCU]\d{4}[^\n(]*", bodies[0])
     return {"code": code, "title": _clean(title.group(0)) if title else code, "head": head, "steps": steps,
-            "via": None}
+            "via": None, "borrowed": ", ".join(lent)}
 
 
 def answered(steps, codes):
@@ -135,6 +140,8 @@ def render(proc, codes, budget=3500):
     steps = proc["steps"]
     lines = [f"[MANUAL DIAGNOSTIC PROCEDURE: {proc['title']}"
              + (f" (the manual's page for {proc['via']} says to use this one)" if proc["via"] else "")
+             + (f"; from {proc['borrowed']}'s pages, same engine: this car's year has no code pages in the manual"
+                if proc.get("borrowed") else "")
              + ". Primary source: follow its steps in order.]"]
     lines += [_cut(h, 300) for h in proc["head"] if not h.upper().startswith(("WIRING DIAGRAM", "CAUTION"))][:6]
     if not steps:

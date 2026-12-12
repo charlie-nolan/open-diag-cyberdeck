@@ -1015,6 +1015,71 @@ def step_dtclink(conn, a):
     print(f"dtclink: {len(rows)} code pages; dtc_procedure {before} -> {after} (+{after - before})")
 
 
+def engine_base(engine):
+    """The engine as CHARM names it, without what one year adds and the next leaves out: an engine code in brackets
+    ('(K24Z7)') or a VIN letter. 'L4-2.4L (K24Z7)' and 'L4-2.4L' match; 'L4-2.2L DOHC (VTEC)' and 'L4-2.2L SOHC' do
+    not. '' when the engine has no size."""
+    e = re.sub(r"\(\s*[A-Z0-9-]*\d[A-Z0-9-]*\s*\)", " ", engine or "", flags=re.I)
+    e = re.sub(r"\bVIN\s+\w\b", " ", e, flags=re.I)
+    e = re.sub(r"\s+", " ", e).strip().upper()
+    return e if re.search(r"\d\.\dL", e) else ""
+
+
+def step_borrow(conn, a):
+    """A model-year with no trouble-code pages at all (a thin CHARM year) gets the code pages of the nearest year
+    (within --years) of the same model and the same engine, when that year has at least --min pages. The pages stay
+    the donor's; the thin year is linked to them (section_vehicle + dtc_procedure), and every added link is kept in
+    vehicle_borrow so the app can say where a page came from and `borrow --undo` takes them all out again."""
+    conn.execute("CREATE TABLE IF NOT EXISTS vehicle_borrow (vehicle_id INTEGER NOT NULL, donor_id INTEGER NOT NULL, "
+                 "section_id INTEGER NOT NULL, code TEXT NOT NULL, added_link INTEGER NOT NULL, "
+                 "PRIMARY KEY (vehicle_id, section_id, code))")
+    conn.commit()
+    if a.undo:
+        conn.execute("BEGIN")
+        conn.execute("DELETE FROM dtc_procedure WHERE (code, vehicle_id, section_id) IN "
+                     "(SELECT code, vehicle_id, section_id FROM vehicle_borrow)")
+        conn.execute("DELETE FROM section_vehicle WHERE (vehicle_id, section_id) IN "
+                     "(SELECT vehicle_id, section_id FROM vehicle_borrow WHERE added_link=1)")
+        n = conn.execute("SELECT count(DISTINCT vehicle_id) FROM vehicle_borrow").fetchone()[0]
+        conn.execute("DELETE FROM vehicle_borrow")
+        conn.commit()
+        print(f"borrow --undo: links of {n} model-years removed")
+        return
+    pages = dict(conn.execute("SELECT vehicle_id, count(*) FROM dtc_procedure WHERE vehicle_id NOT IN "
+                              "(SELECT vehicle_id FROM vehicle_borrow) GROUP BY vehicle_id"))
+    cars = conn.execute("SELECT id, model, year, engine FROM vehicle").fetchall()
+    by = {}
+    for vid, model, year, engine in cars:
+        by.setdefault((model.upper(), engine_base(engine)), []).append((year, vid))
+    done = {r[0] for r in conn.execute("SELECT DISTINCT vehicle_id FROM vehicle_borrow")}
+    plan = []
+    for vid, model, year, engine in cars:
+        base = engine_base(engine)
+        if pages.get(vid) or vid in done or not base:
+            continue
+        near = [(abs(y - year), -pages.get(d, 0), y, d) for y, d in by[(model.upper(), base)]
+                if d != vid and 0 < abs(y - year) <= a.years and pages.get(d, 0) >= a.min]
+        if near:
+            plan.append((vid, model, year, engine, min(near)))
+    conn.commit()
+    conn.execute("BEGIN")
+    try:
+        for vid, model, year, engine, (_, _, dyear, donor) in plan:
+            conn.execute("INSERT OR IGNORE INTO vehicle_borrow SELECT ?, ?, d.section_id, d.code, "
+                         "NOT EXISTS (SELECT 1 FROM section_vehicle WHERE vehicle_id=? AND section_id=d.section_id) "
+                         "FROM dtc_procedure d WHERE d.vehicle_id=?", (vid, donor, vid, donor))
+            conn.execute("INSERT OR IGNORE INTO section_vehicle SELECT DISTINCT vehicle_id, section_id FROM vehicle_borrow "
+                         "WHERE vehicle_id=?", (vid,))
+            conn.execute("INSERT OR IGNORE INTO dtc_procedure SELECT code, vehicle_id, section_id FROM vehicle_borrow "
+                         "WHERE vehicle_id=?", (vid,))
+            print(f"  {year} {model} ({engine}) <- {dyear} pages ({pages[donor]} code links)")
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    print(f"borrow: {len(plan)} model-years linked to a neighbour year's code pages")
+
+
 def step_relink(conn, a):
     """Re-attach CHARM pages to cars named by known_models(), without re-reading or re-embedding the pages.
     Older builds named every car by the first word of CHARM's name ('K Tahoe 4WD' -> 'K'), which merged different
@@ -1186,13 +1251,17 @@ def main():
     r.add_argument("--years", default="1982-2013")
     r.add_argument("--makes", required=True, help="the CHARM makes this DB was built from, e.g. Chevrolet,'Chevy Truck'")
     sub.add_parser("dtclink", help="link CHARM pages filed under a code's node to that code (adds rows only)")
+    bo = sub.add_parser("borrow", help="thin model-years with no code pages: link the same-engine neighbour year's")
+    bo.add_argument("--years", type=int, default=2)
+    bo.add_argument("--min", type=int, default=50)
+    bo.add_argument("--undo", action="store_true")
     sub.add_parser("finish")
     a = ap.parse_args()
 
     conn = sqlite3.connect(a.db, uri=True)
     conn.executescript(SCHEMA)
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', '1')")
-    {"fsm": step_fsm, "diag": step_diag, "charm": step_charm, "labor": step_labor, "cards": step_cards, "embed": step_embed, "relink": step_relink, "dtclink": step_dtclink, "finish": step_finish}[a.step](conn, a)
+    {"fsm": step_fsm, "diag": step_diag, "charm": step_charm, "labor": step_labor, "cards": step_cards, "embed": step_embed, "relink": step_relink, "dtclink": step_dtclink, "borrow": step_borrow, "finish": step_finish}[a.step](conn, a)
     conn.close()
 
 

@@ -212,7 +212,7 @@ class TestAuditRegressions(unittest.TestCase):
             m = ui_models.ThinkingDeepModel("x", url="http://127.0.0.1:9/v1", key_env="", enable_thinking=True,
                                             template_kwargs=True, effort="low", think_budget=1536)
             ui_models.ThinkingDeepModel.NEXT_CALL = {"seed": 42, "think_budget": 1024}
-            res = m.generate("p" * 60000, lambda t: None, max_new_tokens=3000)
+            res = m.generate("p" * int(m.CTX * 3.5), lambda t: None, max_new_tokens=3000)
             self.assertEqual(res, "DONE")
             self.assertEqual(captured["seed"], 42)
             self.assertEqual(captured["max_tokens"], 64)
