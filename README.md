@@ -19,7 +19,11 @@ knowledge database per make (`kb/subaru.db`, `kb/chevrolet.db`, ...), and builde
 
 **What's in here.** One app, **Cyberdeck Home** (`app/`, run `cd app && ../venv/bin/python cyberdeck_gui.py`,
 add `--home` to use the PC's models). **Team mode** (`teamdeck/` + `team/`) is an optional way to run the same
-app with several PC models working each case together. Everything else is the builders that make its databases.
+app with several PC models working each case together. Three sibling apps share its databases: **Cyberdeck
+Office** (`bizdeck/`: clients, jobs, estimates, invoices, a Diagnose page that walks the manual's charts into a
+work order, multi-point inspections, and *Pull from deck records* to bring Home's Final Diagnosis into a job),
+the **Manual Viewer** (`manualdeck/`, read-only, no model) and **Quick Ask** (`quickask/`, one question, one
+answer with its manual excerpts). Everything else is the builders that make the databases.
 
 ### No Orange Pi? Try it on a laptop with one car
 
@@ -477,6 +481,9 @@ with its community layer and holds roughly 160,000 manual sections, 6,500 torque
 | `app/` | **Cyberdeck Home, the main app** (`cyberdeck_gui.py`), LLM backends (RKLLM ctypes, Ollama, llama.cpp / OpenAI-compatible, Claude), retrieval, live data, suspects and repair-plan logic (`workflow.py`), cross-make evidence (`cross_make.py`), source checks, voice, theme |
 | `app/ssm/` | Subaru SSM2: telemetry logger, capability decoding, tests, cable detection, SSM-through-EX probe |
 | `teamdeck/`, `team/` | Optional Team mode: the Home app with a team (Claude, Gemini, GPT-OSS, local Qwen) as its model; PC service, read-only MCP server, runner ([docs](docs/TEAM_MODE.md)) |
+| `bizdeck/` | Cyberdeck Office: clients, jobs, time clock, estimates and invoices, email, reports; Diagnose page (chart walk, repairs, work order), Inspection page, *Prepare car DB*; reads the deck's record files ([README](bizdeck/README.md)). Business data stays in git-ignored `business/` |
+| `manualdeck/` | Manual Viewer: read-only FSM + CHARM pages with pictures, bulletins/NHTSA, owner threads and DTC cards per make ([README](manualdeck/README.md)) |
+| `quickask/` | Quick Ask: pick a make, ask one question, see the answer beside the manual rows it came from ([README](quickask/README.md)) |
 | `kb/` | Knowledge-base builders, retriever, embedder, telemetry and community builders, tests |
 | `card_baking/` | Per-DTC card baker (PC GPU): forum/Reddit fix extraction with confirmation and quote checks, then sourced cards |
 | `makes/` | The generic per-make pipeline (`make_pipeline.py`), 36 make profiles plus shared Reddit and search profiles, and GM VPW / mode 22 live reader |
@@ -501,6 +508,9 @@ Every README and guide in the repo, in one place.
 | [card_baking/README.md](card_baking/README.md) | Diagnostic cards: one per trouble code, built on the PC from owner-confirmed fixes |
 | [parts_sourcing/README.md](parts_sourcing/README.md) | Part-number QR links and junkyard interchange |
 | [teamdeck/README.md](teamdeck/README.md) | Team mode: the Home app with a team of models as its brain |
+| [bizdeck/README.md](bizdeck/README.md) | Cyberdeck Office: the shop side, and how deck records reach a job |
+| [manualdeck/README.md](manualdeck/README.md) | Manual Viewer: browse a car's manual pages without a model |
+| [quickask/README.md](quickask/README.md) | Quick Ask: one question against one make's database |
 | [finetune/README.md](finetune/README.md) | Fine-tuning the deck models: datasets, training stages, RKLLM export |
 | [sim/README.md](sim/README.md) | Simulators, ECU emulators and model test harnesses |
 | [sim/diagent/README.md](sim/diagent/README.md) | diagent, the manual-led agent kept as a test harness |
@@ -600,7 +610,13 @@ and tested everything on real vehicles. Shared in case it helps anyone working o
 
 How the design evolved, from the first idea to now, including the dead ends and every key decision: **[docs/DESIGN_HISTORY.md](docs/DESIGN_HISTORY.md)**.
 
-## Related project
+## Related projects
+
+- **[open-diag-laptop](https://github.com/charlie-nolan/open-diag-laptop)**: one car on any laptop, pinned to a tested
+  version of this repo ([docs/SINGLE_CAR_LAPTOP.md](docs/SINGLE_CAR_LAPTOP.md)).
+- **Apps in this repo that share the databases**: [Cyberdeck Office](bizdeck/README.md) (takes the deck's findings
+  into a job), [Manual Viewer](manualdeck/README.md), [Quick Ask](quickask/README.md), [Team mode](teamdeck/README.md).
+  How they hand off: [app/README.md](app/README.md#other-apps-it-works-with).
 
 **[aligndeck](https://github.com/charlie-nolan/aligndeck)** is a separate app by the same author: wheel alignment
 (camber and toe) from printed ChArUco targets and any camera. The spin axis comes from rolling the car, so error in

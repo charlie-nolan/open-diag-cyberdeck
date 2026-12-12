@@ -56,7 +56,7 @@ parts_sourcing/sample_sheet.html
 # per-car record files (your customers' cars stay on your device)
 records/
 drives/
-business/deck_packets/
+business/
 community_work/
 sim/diagent/data/
 sim/diagent/scenarios/

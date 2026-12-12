@@ -17,6 +17,20 @@ models over Ollama or llama.cpp. Team mode (`teamdeck/`) is the same app with a 
 
 Torque specs are always looked up, never generated, from the car's make DB (`kb/<make>.db`, specs with their page).
 
+## Other apps it works with
+
+| Hand-off | From here | To | Read more |
+|---|---|---|---|
+| Findings and the job packet | Final Diagnosis and the Repair Plan's job packet are saved in the car's record file (`records/<VIN>.db`, `app/car_records.py`); the packet is also written to `business/deck_packets/` | **Cyberdeck Office**: *Pull from deck records* on the job fills its findings; Office does the prices, the invoice and the email | [bizdeck/README.md](../bizdeck/README.md), [ADR-0016](../docs/adr/0016-office-apps.md) |
+| Browse the manual | The same `kb/<make>.db` and pictures | **Manual Viewer**: the car's FSM and CHARM pages, bulletins, owner threads and DTC cards, no model | [manualdeck/README.md](../manualdeck/README.md) |
+| One quick question | The same make DBs, models and `app/config.json` | **Quick Ask**: one question, with the manual rows beside the answer | [quickask/README.md](../quickask/README.md) |
+| Parts | Screen 7 and the Repair Plan's parts | `parts_sourcing/`: part numbers, interchange, QR links, junkyard quotes | [parts_sourcing/README.md](../parts_sourcing/README.md) |
+| A team of models | Every model call | **Team mode**: the same window with a team of PC models as its backend | [teamdeck/README.md](../teamdeck/README.md), [docs/TEAM_MODE.md](../docs/TEAM_MODE.md) |
+| CHARM pictures | CHARTS and the Repair Guide | `tools/charm_pic_server.py` on the PC (app config `pic_url`) | [tools/](../tools/) |
+| The databases | Every lookup | The builders in `kb/` and `makes/` | [kb/README.md](../kb/README.md), [makes/README.md](../makes/README.md) |
+| One car on a laptop | The whole app | **open-diag-laptop**, a laptop setup pinned to a tested version of this repo | [docs/SINGLE_CAR_LAPTOP.md](../docs/SINGLE_CAR_LAPTOP.md), [open-diag-laptop](https://github.com/charlie-nolan/open-diag-laptop) |
+| Wheel alignment | Not part of this app | **aligndeck**, a separate project | [aligndeck](https://github.com/charlie-nolan/aligndeck) |
+
 ## Reading the car: two cables
 
 **Other programs per make:** add them to `"launchers"` in `config.json`, e.g. `"Ford": {"name": "FORScan", "cmd": "wine '~/.wine/drive_c/Program Files (x86)/FORScan/FORScan.exe'"}`. When the car's make has one, Intake shows an OPEN button. READ CAR waits until that program is closed, because only one program can use the cable. Nothing opens by itself.

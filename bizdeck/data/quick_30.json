@@ -1,0 +1,259 @@
+{
+ "name": "Quick check (30 items)",
+ "items": [
+  {
+   "section": "Road test",
+   "name": "Engine starts and idles",
+   "how": "Cold start if possible; listen for extended crank, rough idle, noises.",
+   "fail_action": "Diagnose starting/idle fault",
+   "search": "engine idle rough starting"
+  },
+  {
+   "section": "Road test",
+   "name": "Warning lights",
+   "how": "Key on: all lights come on, then go out after start (check engine, ABS, airbag, battery, oil).",
+   "fail_action": "Scan codes for the lamp that stays on",
+   "search": "malfunction indicator lamp warning light"
+  },
+  {
+   "section": "Road test",
+   "name": "Brakes feel and pull",
+   "how": "Firm pedal, straight stop, no pulsation or noise.",
+   "fail_action": "Brake inspection and repair",
+   "search": "brake pedal pulsation pull"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Headlights low/high",
+   "how": "Both sides, aim roughly even.",
+   "fail_action": "Replace bulb / check circuit",
+   "search": "headlight bulb replacement"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Tail, brake, reverse lights",
+   "how": "Helper or reflection.",
+   "fail_action": "Replace bulb / check brake switch",
+   "search": "brake lamp stop light switch"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Turn signals and hazards",
+   "how": "All four, flash rate normal.",
+   "fail_action": "Replace bulb / flasher",
+   "search": "turn signal flasher"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Wiper blades",
+   "how": "Tears, hardening, chatter.",
+   "fail_action": "Replace wiper blades",
+   "search": "wiper blade"
+  },
+  {
+   "section": "Under hood",
+   "name": "Engine oil level and condition",
+   "how": "Dipstick: level between marks, colour, fuel or coolant smell, milky.",
+   "fail_action": "Oil change / investigate contamination",
+   "warn_action": "Top up; oil change due soon",
+   "search": "engine oil level check"
+  },
+  {
+   "section": "Under hood",
+   "name": "Oil leaks",
+   "how": "Valve covers, oil pan, front/rear main, filter, drain plug.",
+   "fail_action": "Repair oil leak at noted location",
+   "warn_action": "Seep noted; monitor",
+   "search": "oil leak valve cover gasket"
+  },
+  {
+   "section": "Under hood",
+   "name": "Coolant level and condition",
+   "how": "Reservoir between marks, colour right for the car, oil film, rust.",
+   "fail_action": "Cooling system service / find leak",
+   "warn_action": "Top up; check for leak",
+   "search": "coolant level check engine coolant"
+  },
+  {
+   "section": "Under hood",
+   "name": "Coolant leaks and hoses",
+   "how": "Hoses soft/swollen/cracked, clamps, radiator seams, water pump weep hole.",
+   "fail_action": "Replace leaking hose/component",
+   "search": "radiator hose water pump leak"
+  },
+  {
+   "section": "Under hood",
+   "name": "Drive belt(s)",
+   "how": "Cracks, glazing, fraying; tensioner travel; squeal.",
+   "fail_action": "Replace drive belt (and tensioner if weak)",
+   "warn_action": "Belt aging; replace at next service",
+   "search": "drive belt inspection tension"
+  },
+  {
+   "section": "Under hood",
+   "name": "Battery test",
+   "how": "Voltage rested; load/conductance test; date code.",
+   "measure": "V",
+   "ok": 12.5,
+   "warn": 12.3,
+   "fail_action": "Replace battery (fails load test)",
+   "warn_action": "Battery weak; charge and retest",
+   "search": "battery test state of charge"
+  },
+  {
+   "section": "Under hood",
+   "name": "Air filter",
+   "how": "Hold to light; debris.",
+   "fail_action": "Replace engine air filter",
+   "warn_action": "Air filter dirty; replace soon",
+   "search": "air cleaner element replacement"
+  },
+  {
+   "section": "Under hood",
+   "name": "Brake fluid level and condition",
+   "how": "Level, colour, moisture test strip if available.",
+   "fail_action": "Brake fluid flush",
+   "warn_action": "Brake fluid darkening; flush at next service",
+   "search": "brake fluid replacement"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "LF tread depth",
+   "how": "Inner, centre, outer; record lowest.",
+   "measure": "32nds",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace tire (tread at or below 3/32 in)",
+   "warn_action": "Tire wearing; plan replacement",
+   "search": "tire tread depth wear"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "RF tread depth",
+   "how": "",
+   "measure": "32nds",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace tire (tread at or below 3/32 in)",
+   "warn_action": "Tire wearing; plan replacement",
+   "search": "tire tread depth wear"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "LR tread depth",
+   "how": "",
+   "measure": "32nds",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace tire (tread at or below 3/32 in)",
+   "warn_action": "Tire wearing; plan replacement",
+   "search": "tire tread depth wear"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "RR tread depth",
+   "how": "",
+   "measure": "32nds",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace tire (tread at or below 3/32 in)",
+   "warn_action": "Tire wearing; plan replacement",
+   "search": "tire tread depth wear"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "Tire pressures set",
+   "how": "To door placard.",
+   "measure": "psi",
+   "fail_action": "Adjust pressures",
+   "search": "tire pressure placard"
+  },
+  {
+   "section": "Brakes",
+   "name": "LF pad thickness",
+   "how": "Thinnest pad.",
+   "measure": "mm",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace brake pads (3 mm or less)",
+   "warn_action": "Pads getting thin; recheck next visit",
+   "search": "brake pad thickness inspection"
+  },
+  {
+   "section": "Brakes",
+   "name": "RF pad thickness",
+   "how": "",
+   "measure": "mm",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace brake pads (3 mm or less)",
+   "warn_action": "Pads getting thin; recheck next visit",
+   "search": "brake pad thickness inspection"
+  },
+  {
+   "section": "Brakes",
+   "name": "LR pad/shoe thickness",
+   "how": "",
+   "measure": "mm",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace brake pads (3 mm or less)",
+   "warn_action": "Pads getting thin; recheck next visit",
+   "search": "brake pad thickness inspection"
+  },
+  {
+   "section": "Brakes",
+   "name": "RR pad/shoe thickness",
+   "how": "",
+   "measure": "mm",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace brake pads (3 mm or less)",
+   "warn_action": "Pads getting thin; recheck next visit",
+   "search": "brake pad thickness inspection"
+  },
+  {
+   "section": "Brakes",
+   "name": "Brake hoses and lines",
+   "how": "Cracks, bulges, rust on hard lines, leaks.",
+   "fail_action": "Replace brake hose/line (safety)",
+   "search": "brake hose inspection"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Exhaust system",
+   "how": "Leaks, rust-through, hangers, heat shields rattling, catalyst damage.",
+   "fail_action": "Repair exhaust at noted location",
+   "warn_action": "Exhaust rusting; monitor",
+   "search": "exhaust system inspection leak"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Shocks and struts",
+   "how": "Leaking, bounce test, mounts.",
+   "fail_action": "Replace shocks/struts",
+   "search": "shock absorber strut leak inspection"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "CV axles and boots",
+   "how": "Torn boot, grease flung, click on turns.",
+   "fail_action": "Replace CV axle/boot",
+   "search": "CV joint boot inspection"
+  },
+  {
+   "section": "Interior and safety",
+   "name": "Seat belts",
+   "how": "Latch, retract, webbing.",
+   "fail_action": "Replace seat belt (safety)",
+   "search": "seat belt inspection"
+  },
+  {
+   "section": "Scan and records",
+   "name": "Stored and pending codes",
+   "how": "Scan all modules; note freeze frame.",
+   "fail_action": "Diagnose stored codes",
+   "search": "diagnostic trouble code retrieval"
+  }
+ ]
+}
