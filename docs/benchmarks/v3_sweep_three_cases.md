@@ -36,7 +36,7 @@ judge #2 · audit #2 · 1279 tokens · manual citations 11
 - **2. VTEC solenoid gasket leaking or oil contamination** (repair: Replace the VTEC solenoid gasket and refill the oil to the proper level.)
 - **3. Idle control system fault causing the bounce-up/down idle** (repair: Repair the vacuum leak or idle-control fault found.)
 
-### 1.7B w 0.5
+### 1.7B w 0.5 (this model was picked for deck use)
 
 judge #2 · audit #2 · 1386 tokens · manual citations 13
 
@@ -92,7 +92,7 @@ judge miss · audit #2 · 1082 tokens · manual citations 17
 - **2. VTEC oil pressure switch stuck open** (repair: Replace the VTEC solenoid valve and repair any loose terminals [M2])
 - **3. Low engine oil level** (repair: Adjust the engine oil to the proper level and repair any leaks [M2])
 
-### 4B w 0.3
+### 4B w 0.3 (this model was picked for deck use)
 
 judge miss · audit #2 · 1620 tokens · manual citations 27
 
@@ -179,7 +179,7 @@ judge miss · audit miss · 1096 tokens · manual citations 0
 - **2. Cylinder 5 spark plug** (repair: Replace the confirmed faulty spark plug.)
 - **3. Cylinder 5 fuel injector** (repair: Replace the confirmed faulty injector.)
 
-### 1.7B w 0.5
+### 1.7B w 0.5 (this model was picked for deck use)
 
 judge miss · audit miss · 1093 tokens · manual citations 6
 
@@ -234,7 +234,7 @@ judge miss · audit miss · 1177 tokens · manual citations 2
 - **2. Spark plugs** (repair: Replace the faulty spark plug and clear the misfire code.)
 - **3. CCV top hose** (repair: Repair or replace the faulty CCV top hose and clear the misfire code.)
 
-### 4B w 0.3
+### 4B w 0.3 (this model was picked for deck use)
 
 judge miss · audit miss · 1198 tokens · manual citations 9
 
@@ -321,7 +321,7 @@ judge #1 · audit #1 · 1218 tokens · manual citations 6
 - **2. Fuel delivery / injector / fuel pressure** (repair: Clean or replace the faulty injector and retest.)
 - **3. Intake air / vacuum leak / exhaust leak** (repair: Repair the intake or exhaust leak and clean the intake ports.)
 
-### 1.7B w 0.5
+### 1.7B w 0.5 (this model was picked for deck use)
 
 judge #1 · audit #1 · 1073 tokens · manual citations 4
 
@@ -376,7 +376,7 @@ judge #1 · audit #1 · 742 tokens · manual citations 5
 - **1. Ignition coil pack (cylinder 1)** (repair: Replace the faulty ignition coil pack and repair any damaged electrical connections or circuit grounds.)
 - **2. Spark plugs** (repair: Replace the spark plugs and clean any carbon deposits on injectors or intake ports.)
 
-### 4B w 0.3
+### 4B w 0.3 (this model was picked for deck use)
 
 judge #1 · audit #1 · 1113 tokens · manual citations 7
 
