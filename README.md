@@ -364,7 +364,7 @@ nothing rather than guessing. Broken chart steps are shown as the page text with
 ### 5. Models
 | Where | Fast | Deep | Think harder | Search |
 |---|---|---|---|---|
-| Deck (RKLLM on NPU) | Qwen3-1.7B | Qwen3-4B-Instruct-2507 | Qwen3-4B-Thinking-2507 | Qwen3-Embedding-0.6B |
+| Deck (RKLLM on NPU) | Qwen3-1.7B, fine-tuned (v3, w 0.5) | Qwen3-4B, fine-tuned (v3, w 0.3) | the fine-tuned 4B (THINK HARDER) | Qwen3-Embedding-0.6B |
 | Home PC (Ollama, `--home`) | Qwen3.6 35B-A3B | Qwen3-Next 80B-A3B Instruct | Qwen3-Next 80B-A3B Thinking | same |
 | Home PC (llama.cpp) | Qwen4-35B-A3B | Qwen4-35B-A3B, thinking first (low effort) | same | same |
 
@@ -374,9 +374,10 @@ thinking budget.
 
 How the deck, tuned and PC models compare is near the top of this page: [How well it works](#how-well-it-works).
 
-The deck still ships stock Qwen3 by default. The tuned models (`finetune/`, `colab/`,
-[docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md)) are being converted to RKLLM: the 1.7B as the default
-deck model and the 4B behind THINK HARDER. They have only been scored on the PC so far.
+The deck models are fine-tuned in four stages (continued pretraining, SFT, DPO, then a weight blend), trained on
+Colab and converted to RKLLM with `colab/cyberdeck_colab_export_rkllm.ipynb`
+([docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md), [docs/BLEND_SWEEP_V3.md](docs/BLEND_SWEEP_V3.md)). The
+1.7B answers by default and THINK HARDER hands a case to the 4B; both fit in the Orange Pi 5's 16 GB at once.
 
 Home mode falls back to the deck's own models whenever the PC can't be reached. (Speeds quoted anywhere in these docs were measured on an RTX 3070 PC and a 16 GB Orange Pi 5; yours will vary with your hardware.) There's no agent framework:
 each model has a fixed job, and Python does the bookkeeping.
@@ -437,9 +438,9 @@ covers this). For this job, that's a fair price for a real NPU and 16 GB.
 - **One database per make.** The deck only has to hold the makes it will actually see, and each make can be
   rebuilt on its own without touching the others. Adding a make is one command (`tools/make_full.sh <make>`), not a
   project. The builds are resumable, and a lock makes sure only one GPU job runs at a time.
-- **Models and databases are modular.** The car knowledge lives in the databases, not in model weights, and the app
-  runs stock models by default. (The optional fine-tuning in `finetune/` changes how the deck model reasons and
-  answers; the facts still come from the databases.) So you can swap any model for a bigger, smaller or newer one
+- **Models and databases are modular.** The car knowledge lives in the databases, not in model weights. The
+  fine-tuning in `finetune/` teaches the deck models how to reason over that evidence and cite it; the facts still
+  come from the databases. So you can swap any model for a bigger, smaller or newer one
   to suit your hardware, and drop in better ones as they come out. On the PC that means changing a model name in
   `app/config.json` (`home_fast`, `home_deep`, `home_think`, any Ollama model). On the deck it means converting the
   new model to RKLLM format (`tools/export_qwen3_rkllm.py`, a one-time conversion, not training) and pointing
@@ -577,9 +578,10 @@ For everything else, see the [build guide](docs/BUILD_GUIDE.md).
 ## Status
 
 Working: car ID, OBD-II reads through the EX on real cars (a 2003 Tahoe on J1850 VPW), SSM2 live data over KKL on a
-2002 Forester, the two-way (actuator) tests on that Forester in test mode, the Home app on the PC and the deck, Home
-mode (Ollama or llama.cpp), the deck's 4B models on the NPU running off the tool battery, and builders for 50+ makes. Fine-tuned 1.7B and 4B
-deck models are trained and scored on the PC (see Models above) and waiting on their NPU conversion.
+2002 Forester, the Home app on the PC and the deck, Home mode (Ollama or llama.cpp), the models on the NPU running
+off the tool battery, the fine-tuned 1.7B and 4B deck models (scored on 140 held-out repairs, see
+[How well it works](#how-well-it-works)), and builders for 50+ makes. The two-way (actuator) tests also work on the
+Forester in test mode, but they aren't a focus.
 
 Not yet proven: SSM2 through the EX, a long field session on the tool battery, and the new Suspects and Repair Plan
 screens on real cars. Real-world use so far is two cars, my 2002 Forester and a friend's 2003 Tahoe. The benchmarks
