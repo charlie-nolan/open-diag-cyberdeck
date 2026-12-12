@@ -432,7 +432,9 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         the model ends them (the prompt says how long); this only stops one that would overflow the context.
         11-01: fixed caps per mode (700 for wildcard, 300 for chat...) cut answers off mid-sentence."""
         on_pc = bool(getattr(self.mgr, "home", False)) and not getattr(self.mgr, "pc_why", None)
-        ctx = CFG["home_context_len"] if on_pc else CFG["max_context_len"]
+        ctx = CFG["max_context_len"]
+        if on_pc:
+            ctx = CFG.get("home_llamacpp_ctx", 32768) if CFG.get("home_api") == "llamacpp" else CFG["home_context_len"]
         total_chars = len(prompt) + len(system_prompt)
         return max(256, ctx - int(total_chars / 2.4) - 220)
 

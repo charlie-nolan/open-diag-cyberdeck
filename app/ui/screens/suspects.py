@@ -280,7 +280,7 @@ class SuspectsScreen:
 
             def retry():
                 if use_deep:
-                    nc = {"think_budget": min(1024, int(CFG.get("suspects_think_budget", 1536)))}
+                    nc = {"think_budget": min(1024, int(CFG.get("suspects_think_budget", 12288)))}
                     if CFG.get("suspects_effort"):
                         nc["effort"] = CFG["suspects_effort"]
                     if CFG.get("suspects_seed", 42) is not None:
