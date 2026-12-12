@@ -71,7 +71,7 @@ flowchart LR
 ```
 
 The training data comes from the 27 makes that have community data extracted so far (the `ALL_MAKES` list in
-`finetune/build_diag_dataset.py`), not from all 53 make databases. In addition to optional single-vehicle `--holdout`
+`finetune/build_diag_dataset.py`), not from all 46 make databases. In addition to optional single-vehicle `--holdout`
 filtering, pass `--holdout-threads holdout_threads.json` across both `build_clean_cpt_corpus.py` and
 `build_multimode_dataset.py` so every `(make, thread_id)` benchmark case is excluded from Stage 0 CPT, Stage 1 SFT,
 Stage 2 DPO, `[ACROSS ALL CARS]` cross-make snippets, and RKLLM calibration — without that thread-ID blocklist, eval

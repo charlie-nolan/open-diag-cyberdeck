@@ -103,7 +103,7 @@ class IntakeScreen:
         case = QGroupBox("WHAT'S WRONG")
         mf = QFormLayout(case)
         self.bub_dtcs = Field()
-        self.bub_dtcs.setPlaceholderText("filled by READ CAR, or type them (e.g. P0420, P0171)")
+        self.bub_dtcs.setPlaceholderText("filled by READ CAR, or type them (e.g. P0128, P0171)")
         self.in_live = QLineEdit()
         self.in_live.setPlaceholderText("filled by READ CAR, or type readings (e.g. LTFT +12%, idle 650)")
         self.bub_symptoms = Field()

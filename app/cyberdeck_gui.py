@@ -436,6 +436,18 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         total_chars = len(prompt) + len(system_prompt)
         return max(256, ctx - int(total_chars / 2.4) - 220)
 
+    def on_pc(self):
+        return bool(getattr(self.mgr, "home", False)) and not getattr(self.mgr, "pc_why", None)
+
+    def answer_role(self, harder):
+        """The deck's slot for one Suspects / Final Diagnosis / Brainstorm answer: the fast model
+        (tuned 1.7B) by default, the deep one (4B) when THINK HARDER is ticked. On the PC (Home) the screens keep
+        their own roles, so this only decides on the deck."""
+        return "deep" if harder else "fast"
+
+    def deck_cap(self):
+        return int(CFG.get("deck_answer_cap", 2000))
+
     def _run(self, role, prompt, out: QTextEdit, on_done, keep_history=False, max_new_tokens=None, temperature=None,
              check=True, check_against=None):
         """Stream one model answer into out, optionally running the source check against the manual pages."""

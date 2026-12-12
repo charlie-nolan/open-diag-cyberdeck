@@ -4,11 +4,11 @@ The manual's diagnostic procedure for a trouble code, as numbered steps the mode
 Why: the procedures are long step tables (median ~3,400 chars, up to ~18,000, mostly table padding), and
 the old context cut each one at 600-1,500 chars. The models saw the detecting condition and the table
 header and never a single step, so the answers came from the forum-ranked card instead of the manual.
-Codes whose page only says "refer to DTC P0304" got nothing at all.
+Codes whose page only says "refer to DTC P0302" got nothing at all.
 
 Here every step row becomes one line, "refer to DTC X" pages are followed, and the steps that only ask
 which codes the scan tool shows are answered in Python from the case's codes (step 18 "Does the scan
-tool indicate DTC P0303 and P0304?" -> Yes -> step 23). The rest is left for the mechanic and the model.
+tool indicate DTC P0301 and P0302?" -> Yes -> step 23). The rest is left for the mechanic and the model.
 Works for any code and any manual written in the FSM's "No. | Step | Check | Yes | No" table format.
 """
 import re

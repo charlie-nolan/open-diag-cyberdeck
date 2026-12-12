@@ -105,3 +105,31 @@ QT_QPA_PLATFORM=offscreen python3 sim/run_sim.py --kb-dir kb --cases sim/cases_s
 ## 6. Real-world shop feedback flywheel (`logs/diag_feedback.jsonl`)
 
 Every time you confirm, rule out, re-rank, or submit findings on Screen 4 (`app/ui/screens/suspects.py`), `workflow.log_feedback()` writes a structured JSONL record to `logs/diag_feedback.jsonl` containing the exact prompt, raw model output, `first_check`, per-suspect states/measurements, and `final_confirmed` root causes. Once you accumulate real field sessions, those logged mistakes + confirmed shop fixes give you real-world on-policy DPO pairs for subsequent training rounds.
+
+## 7. v2 and v3 Colab runs (`colab/cyberdeck_colab_hybrid345.ipynb`, `colab/cyberdeck_colab_dpo_v3.ipynb`)
+
+Both notebooks run the same way: put the files they list into `MyDrive/Cyberdeck_FineTune/data_v2/` (the app's
+`faithfulness.py`, `wildcard_check.py`, `prompts.py`, `workflow.py`, the training script, and the SFT JSONL files
+built by `build_multimode_dataset.py`), attach an L4/A100/H100, and run the cells in order. Finished stages are
+found on Drive and skipped, so a disconnected runtime can be restarted from Cell 1.
+
+- **v2** (`finetune/train_v2_a100_fast.py`, run by `cyberdeck_colab_hybrid345.ipynb`): Stage 0 clean automotive CPT,
+  Stage 1 all-modes SFT, Stage 2 on-policy DPO (the student's own answers checked by `faithfulness.check` and
+  `wildcard_check`), Stage 3 a 70/30 SFT/DPO weight soup. Outputs go to `models_v2/`.
+- **v3** (`finetune/train_v3_dpo.py`, run by `cyberdeck_colab_dpo_v3.ipynb`): a stronger DPO, written after the
+  140-case held-out test showed v2's DPO had changed only 0.37% of the weights (SFT, DPO and soup scored the same).
+  It reuses v2's helpers (the script loads `train_v2_a100_fast.py` from the same Drive folder) and never overwrites
+  v2's folders: it writes `<model>_Stage2_DPOv3` and `<model>_Stage3_Soup_v3`.
+  - LoRA r64/alpha 128, lr 5e-5, 2 epochs, 10% warmup, plus a small NLL term on the chosen answer (`rpo_alpha`) so the
+    stronger preference steps don't drift the output format; the adapter is merged in fp32.
+  - A gate after the merge measures how much of the model actually changed and prints greedy answers on a few
+    prompts. Below the minimum the run stops before the soup, so a no-op DPO can't ship again.
+  - More pairs: each confirmed Suspects case is sampled twice, and a ranking rule prefers answers that put the
+    owner's confirmed fix first. v2's checks (format, repeated ruled-out parts, sources, invented numbers, missed
+    fix, length) still apply.
+  - Qwen3-4B starts from the existing v2 SFT model; Qwen3-1.7B runs CPT and SFT first with v2's settings.
+  - Before training, every row is checked against the benchmark threads (`holdout_threads.json` in the same Drive
+    folder, same list as `docs/benchmarks/`), and the run stops if any benchmark thread leaked into training.
+
+Results of the v3 run and the soup blend sweep (judge scores, the audit, three cases side by side across the
+models, speed and accuracy): [`docs/BLEND_SWEEP_V3.md`](../docs/BLEND_SWEEP_V3.md).

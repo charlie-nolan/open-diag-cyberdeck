@@ -13,8 +13,8 @@ printed, never written by the model.
 
   python3 bake_cards.py --model Forester --years 1998-2002 --limit 3      # try 3 cards
   python3 bake_cards.py --model Forester --years 1998-2002                # every code for the car
-  python3 bake_cards.py --model Forester --years 1998-2002 --codes P0303,P0304 --force
-  python3 bake_cards.py show P0303 --model Forester
+  python3 bake_cards.py --model Outback --years 2005-2009 --codes P0171,P0128 --force
+  python3 bake_cards.py show P0171 --model Outback
 
 Output: cards.db (table dtc_card), loaded into subaru.db by the kb builder. Standard library only.
 """
@@ -35,11 +35,11 @@ DEFAULT_OUT = os.path.join(KB_DIR, "cards.db")
 
 CARD_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS dtc_card (
-  code TEXT NOT NULL,                 -- P0303
+  code TEXT NOT NULL,                 -- P0171
   model TEXT NOT NULL,                -- Forester
   year_min INTEGER NOT NULL, year_max INTEGER NOT NULL,
   engine TEXT,                        -- EJ251 or NULL for every engine
-  title TEXT NOT NULL,                -- 'P0303: Cylinder 3 misfire detected'
+  title TEXT NOT NULL,                -- 'P0171: System too lean'
   text TEXT NOT NULL,                 -- the card as the deck shows it (plain text, sources inline)
   card_json TEXT NOT NULL,            -- structured card (causes, checks, live data, sources)
   sources_json TEXT NOT NULL,         -- [{id, kind, label, url}] every source the card may cite
@@ -238,7 +238,7 @@ FTS_STOP = {"the", "and", "detected", "malfunction", "circuit", "system", "range
 
 def fts_terms(code, desc):
     """The code itself, OR every content word of its description together
-    ('cylinder AND misfire', so brake 'master cylinder' TSBs don't match P0303)."""
+    ('cylinder AND misfire', so brake 'master cylinder' TSBs don't match P0301)."""
     words = [w for w in dict.fromkeys(re.findall(r"[a-z]{3,}", desc.lower())) if w not in FTS_STOP][:4]
     q = f'"{code.lower()}"'
     if words:

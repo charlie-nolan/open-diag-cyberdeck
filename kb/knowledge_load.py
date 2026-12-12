@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ALT = os.path.join(os.environ.get("CYBERDECK_ARCHIVE", os.path.expanduser("~/cyberdeck_archive")), "kb_build")
 MAKES = {"dodge": ["DODGE", "RAM"], "mercedes_benz": ["MERCEDES-BENZ", "MERCEDES BENZ", "MERCEDES", "BENZ"],
          "nissan": ["NISSAN", "DATSUN"], "land_rover": ["LAND ROVER", "LANDROVER"], "chevrolet": ["CHEVROLET", "CHEVY"],
-         "volkswagen": ["VOLKSWAGEN", "VW"], "mitsubishi_fuso": ["MITSUBISHI FUSO"], "ud": ["UD", "UD TRUCKS"],
+         "volkswagen": ["VOLKSWAGEN", "VW"], "ud": ["UD", "UD TRUCKS"],
          "alfa_romeo": ["ALFA ROMEO", "ALFA"]}
 
 

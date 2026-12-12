@@ -342,7 +342,24 @@ def case_context(r, text, budget=2500, scraped=True, verified_only=False, dtcs=N
             continue
         seen.add(key)
         procs.append((p, code))
-    share = int(budget * 0.85 / max(1, len(procs)))
+    cards = []
+    for code in (codes if scraped else []):
+        c = r.card(code)
+        if c:
+            c = card_for_model(c, max(300, budget // (4 * len(codes))))
+            if c:
+                cards.append(c)
+    cards = (["[REPORTED CAUSES: owner-reported forum and TSB fixes counted for this car. Supporting evidence only, "
+              "ranked by how often owners reported them, not by the manual. The manual's procedure above decides the "
+              "order of work]"] + cards if cards else [])
+    query = " ".join([text] + [d.split(":", 1)[-1] for d in defs])
+    comm = (community_block(r, query, codes, budget // 6, raw=not verified_only)
+            if scraped else "")
+    wide = cross_block(r, codes, text, budget // 6, live) if (scraped and want_cross) else ""
+    if wide:
+        comm = "\n\n".join(x for x in (wide, comm) if x)
+    reserved = len(comm) + sum(len(c) + 2 for c in cards) + sum(len(d) + 2 for d in defs) + len(head)
+    share = int(max(budget * 0.4, budget - reserved) * 0.85 / max(1, len(procs)))
     blocks = []
     for p, code in procs:
         if p:
@@ -351,23 +368,8 @@ def case_context(r, text, budget=2500, scraped=True, verified_only=False, dtcs=N
             raw = squeeze(re.sub(r"(?m)^\|?[\s\-:|]+\|?$|^\[DTC\].*$", "", r.dtc(code, chars=share) or ""))
             if raw.strip():
                 blocks.append("[MANUAL TEXT for " + code + "]\n" + raw)
-    cards = []
-    for code in (codes if scraped else []):
-        c = r.card(code)
-        if c:
-            c = c.split("Manual procedure outline:", 1)[0].strip()
-            cards.append(c[:max(200, budget // (6 * len(codes)))])
-    cards = (["[REPORTED CAUSES: owner-reported forum and TSB fixes counted for this car. Supporting evidence only, "
-              "ranked by how often owners reported them, not by the manual. The manual's procedure above decides the "
-              "order of work]"] + cards if cards else [])
-    query = " ".join([text] + [d.split(":", 1)[-1] for d in defs])
     pages = [h for h in r.search_fsm(query, k=2) if not any(c in h.split("\n", 1)[0] for c in codes)][:1]
     parts = [x for x in [head] + defs + blocks + cards + pages if x]
-    comm = (community_block(r, query, codes, budget // 6, raw=not verified_only)
-            if scraped else "")
-    wide = cross_block(r, codes, text, budget // 6, live) if (scraped and want_cross) else ""
-    if wide:
-        comm = "\n\n".join(x for x in (wide, comm) if x)
     out, used = [], len(comm)
     for part in parts:
         part = _fit(part, budget - used)
@@ -375,6 +377,46 @@ def case_context(r, text, budget=2500, scraped=True, verified_only=False, dtcs=N
             out.append(part)
             used += len(part) + 2
     return "\n\n".join(out + ([comm] if comm else []))
+
+
+def card_for_model(card, room):
+    """A baked card squeezed for the model: its heading, then the owner-reported causes as one line each
+    (name, who reported it, the check, what to watch), whole causes only, most reported first. The card's
+    intro paragraph, outline, specs and source list are left out: the manual blocks carry those. Before 12-11 the
+    card was cut at a fixed length, so the model got the heading and half the intro and none of the causes."""
+    card = (card or "").split("Manual procedure outline:", 1)[0].strip()
+    lines = card.splitlines()
+    if not lines:
+        return ""
+    head = lines[0].strip()
+    causes, cur = [], None
+    for ln in lines[1:]:
+        m = re.match(r"\s*(\d+)\.\s+(.*)", ln)
+        if m:
+            cur = [m.group(1) + ". " + re.sub(r"\s*\[[A-Z]\d+(?:,\s*[A-Z]\d+)*\]\s*$", "", m.group(2)).strip()]
+            causes.append(cur)
+        elif cur is not None and ln.strip():
+            k = re.match(r"\s*(Why|Check|Watch):\s*(.*)", ln)
+            cur.append((k.group(1) + ": " + k.group(2).strip()) if k else ln.strip())
+        elif cur is not None and not ln.strip():
+            cur = None
+    if not causes:
+        return _fit(card, room)
+    out = [head, "Owner-reported causes, most reported first (not the manual's order):"]
+    used = sum(len(x) + 1 for x in out)
+    rows = []
+    for c in causes:
+        short = c[0] + "".join(" | " + x for x in c[1:] if x.startswith("Why"))
+        if used + len(short) + 1 > room:
+            break
+        rows.append(short)
+        used += len(short) + 1
+    for i, row in enumerate(rows):
+        extra = "".join(" | " + x for x in causes[i][1:] if not x.startswith("Why"))
+        if extra and used + len(extra) <= room:
+            rows[i] = row + extra
+            used += len(extra)
+    return "\n".join(out + rows) if rows else _fit(card, room)
 
 
 def cited_pages(ctx, plan):
@@ -457,7 +499,7 @@ def focus_specs(job, specs):
     words = [w for w in dict.fromkeys(re.findall(r"[a-z0-9]{3,}", low)) if w not in GENERIC and w not in STOPWORDS]
     if not words:
         return specs
-    has = lambda w, t: re.search(rf"\b{w}", t) is not None  # noqa: E731  (prefix match: gasket ~ gaskets)
+    has = lambda w, t: re.search(rf"\b{w}", t) is not None
     scored = [(sum(has(w, r.lower()) for w in words), r) for r in specs]
     if len(job.split()) <= 6:
         scored = [(n, r) for n, r in scored if has(words[0], r.lower())]

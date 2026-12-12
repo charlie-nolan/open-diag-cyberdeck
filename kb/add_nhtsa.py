@@ -24,8 +24,8 @@ CACHE = os.path.join(HERE, "nhtsa_all.db")
 Y0, Y1 = 1982, 2013
 
 MAKES = {"dodge": ["DODGE", "RAM"], "mercedes_benz": ["MERCEDES-BENZ", "MERCEDES BENZ"],
-         "nissan": ["NISSAN", "DATSUN"], "land_rover": ["LAND ROVER"], "mitsubishi_fuso": ["MITSUBISHI FUSO"],
-         "mini": ["MINI"], "ud": ["UD", "UD TRUCKS"], "srt": ["SRT"]}
+         "nissan": ["NISSAN", "DATSUN"], "land_rover": ["LAND ROVER"],
+         "mini": ["MINI"], "ud": ["UD", "UD TRUCKS"]}
 SKIP = {"subaru"}
 
 
