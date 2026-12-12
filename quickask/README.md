@@ -20,6 +20,10 @@ venv/bin/python quickask/tests/test_quickask.py                # headless tests
 - The last few exchanges are kept in the prompt (not in the model's memory), so follow-ups work; the make
   change or Clear starts over.
 
+Works with: the [Home app](../app/README.md) (open a full case when the question grows), the
+[Manual Viewer](../manualdeck/README.md) (browse the page the answer cites) and the [Office app](../bizdeck/README.md).
+Databases: [kb/README.md](../kb/README.md). Decisions: [ADR-0016](../docs/adr/0016-office-apps.md).
+
 Reads `app/config.json` for the same model paths, backend and Home settings as the deck app, and uses
 `app/llm_backend.py`, `kb/kb_retriever.py` and `kb/embedder.py` (vectors when `models/qwen3emb` is there).
 No file of the deck app is changed. Same no-bias rule: nothing symptom->cause is in the code; the retriever's

@@ -610,7 +610,13 @@ and tested everything on real vehicles. Shared in case it helps anyone working o
 
 How the design evolved, from the first idea to now, including the dead ends and every key decision: **[docs/DESIGN_HISTORY.md](docs/DESIGN_HISTORY.md)**.
 
-## Related project
+## Related projects
+
+- **[open-diag-laptop](https://github.com/charlie-nolan/open-diag-laptop)**: one car on any laptop, pinned to a tested
+  version of this repo ([docs/SINGLE_CAR_LAPTOP.md](docs/SINGLE_CAR_LAPTOP.md)).
+- **Apps in this repo that share the databases**: [Cyberdeck Office](bizdeck/README.md) (takes the deck's findings
+  into a job), [Manual Viewer](manualdeck/README.md), [Quick Ask](quickask/README.md), [Team mode](teamdeck/README.md).
+  How they hand off: [app/README.md](app/README.md#other-apps-it-works-with).
 
 **[aligndeck](https://github.com/charlie-nolan/aligndeck)** is a separate app by the same author: wheel alignment
 (camber and toe) from printed ChArUco targets and any camera. The spin axis comes from rolling the car, so error in

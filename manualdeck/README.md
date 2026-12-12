@@ -2,6 +2,11 @@
 
 Read-only viewer for the knowledge DBs. No LLM, nothing is written to `kb/`.
 
+Works with: the [Home app](../app/README.md) (same car lists, VIN decoding and picture cache), the
+[Office app](../bizdeck/README.md) (read the full page behind a Diagnose step) and [Quick Ask](../quickask/README.md) for
+a one-line question. The databases come from [kb/README.md](../kb/README.md); decisions in
+[ADR-0016](../docs/adr/0016-office-apps.md).
+
     cd ~/open-diag-cyberdeck && venv/bin/python -m manualdeck          # window
     venv/bin/python -m manualdeck --install-icon                      # add "Manual Viewer" to the app menu (never autostart)
     venv/bin/python -m manualdeck --vin <VIN> | --make Toyota --model Camry --year 2004

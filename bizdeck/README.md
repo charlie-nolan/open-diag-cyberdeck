@@ -15,6 +15,19 @@ venv/bin/python bizdeck/tests/test_bizdeck.py && venv/bin/python bizdeck/tests/t
 Needs: PyQt6 (the deck venv has it) and LibreOffice for PDFs and for opening the documents:
 `sudo apt install libreoffice-writer libreoffice-calc`. Nothing else.
 
+## How it fits with the other apps
+
+- **From the deck** ([app/README.md](../app/README.md)): Home's Final Diagnosis and the Repair Plan's job packet land in
+  the car's record file; *Pull from deck records* on a job brings them in (`records.py`, see *Day to day* below).
+- **Diagnose page**: shopdeck's chart walk, now here; it reads the same `kb/<make>.db` the deck builds
+  ([kb/README.md](../kb/README.md)).
+- **Manual pages**: to read a whole page with its pictures, open it in the [Manual Viewer](../manualdeck/README.md).
+- **Parts and book time**: CHARM labor rows and part numbers through `kb/kb_retriever.py`; the deck's parts tools are
+  in [parts_sourcing/README.md](../parts_sourcing/README.md).
+- **Prepare car DB**: runs `tools/build_car_db.sh` on the PC ([docs/SINGLE_CAR_LAPTOP.md](../docs/SINGLE_CAR_LAPTOP.md)).
+- **Theme**: same as the deck (`app/theme.py`).
+- Why it is built this way: [docs/adr/0016-office-apps.md](../docs/adr/0016-office-apps.md).
+
 ## Where things live
 
 All data is in `~/open-diag-cyberdeck/business/` (set `BIZDECK_DATA` to move it). Keep that folder OUT of git
