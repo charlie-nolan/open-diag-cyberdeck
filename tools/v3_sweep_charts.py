@@ -179,7 +179,7 @@ def chart_full(d, out):
     ax.set_ylabel("cases out of 140")
     frame(ax)
     ax.legend(frameon=False, fontsize=8.5, ncol=3, loc="upper left")
-    title(fig, "Full 140-case test: every v3 blend against stock and v2",
+    title(fig, "Full 140-case test: every v3 blend against stock, v2 and Qwen4-35B",
           "owner's fix found by each model; seconds per answer with evidence under each label (RTX 3070, Q8_0)")
     save(fig, out, "v3_full140_1p7b_vs_4b.png")
 

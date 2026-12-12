@@ -340,7 +340,7 @@
   }
  ],
  "full_140": {
-  "note": "All 140 held-out repairs, both arms, GGUF Q8_0 on an RTX 3070, temperature 0, gemma4:12b judge. v3 models ran at a 2,000-token cap; the 4B stock and v2 Soup rows are the v2 benchmark runs at 1,300.",
+  "note": "All 140 held-out repairs, both arms, GGUF Q8_0 on an RTX 3070, temperature 0, gemma4:12b judge. v3 models ran at a 2,000-token cap; the 4B stock and v2 Soup rows are the v2 benchmark runs at 1,300. The Qwen4-35B row ran with thinking on at the model-card settings (temperature 1.0, top_p 0.95, top_k 20, presence 0) and a 16K thinking budget.",
   "models": [
    {
     "label": "1.7B stock",
@@ -593,6 +593,27 @@
     "norag_s": 17.7,
     "norag_over1300": 65,
     "norag_cap": 2
+   },
+   {
+    "label": "Qwen4-35B",
+    "cap": 2000,
+    "think_budget": 16000,
+    "rag_top1": 50,
+    "rag_top3": 101,
+    "rag_tok": 5844,
+    "rag_s": 159.0,
+    "rag_over1300": 0,
+    "rag_cap": 0,
+    "rag_no_suspects": 0,
+    "rag_unsourced": 18,
+    "rag_answers_unsourced": 15,
+    "norag_top1": 42,
+    "norag_top3": 95,
+    "norag_tok": 3632,
+    "norag_s": 96.3,
+    "norag_over1300": 0,
+    "norag_cap": 0,
+    "norag_no_suspects": 0
    }
   ]
  },
