@@ -37,6 +37,30 @@ pages and their pictures in one small file), plug in a USB OBD cable, and try it
 version of this repo, in **[open-diag-laptop](https://github.com/charlie-nolan/open-diag-laptop)**. Fair warning: it has only been tested on two older cars,
 and lots of cars, newer ones especially, may not work.
 
+## How well it works
+
+Scored on 140 real repairs from 25 makes where the owner confirmed the fix, all locked away before any training.
+Each cell is the owner's fix in the model's top 3 / at #1, with the app's evidence and with the model alone
+(Dec 2026, RTX 3070, Q8):
+
+| Model | With evidence | Model alone | Time per answer | Unsupported numbers in 140 answers |
+|---|---|---|---|---|
+| Qwen4-35B-A3B (PC, thinking) | 101 / 50 | 95 / 42 | 159 s | 18 |
+| **Tuned 4B (v3, w 0.3)** | 98 / 46 | 69 / 32 | 18 s | 3 |
+| **Tuned 1.7B (v3, w 0.5)** | 91 / 42 | 67 / 23 | 9 s | 2 |
+| Stock Qwen3-4B-Instruct-2507 | 91 / 40 | 56 / 18 | 18 s | 273 |
+| Stock Qwen3-1.7B | 71 / 44 | 38 / 21 | 5 s | 38 |
+
+With the databases behind it, the tuned 4B is within a few cases of Qwen4 at a ninth of the time, and the tuned
+1.7B is close behind in half that time. Qwen4's advantage is what it knows without help. Training mostly fixed the stock
+models' habit of inventing specs. Full method, blend sweep, judge and audit results:
+[docs/BLEND_SWEEP_V3.md](docs/BLEND_SWEEP_V3.md). Older rounds: [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md),
+[docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md), [docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md).
+
+![Full 140-case test](docs/benchmarks/v3_full140_1p7b_vs_4b.png)
+
+The tuned models have only been scored on the PC so far; their NPU versions for the deck are being converted.
+
 ## The idea: a master mechanic, not just a manual
 
 A service manual tells you how the factory tests for a code. It doesn't tell you that on this engine it's nearly
@@ -348,22 +372,7 @@ The top-bar MODELS switch picks DECK, PC OLLAMA or PC LLAMA.CPP. Ollama is still
 Home mode runs Qwen4-35B-A3B through llama.cpp, thinking on with the model card's sampling settings and a 12K
 thinking budget.
 
-**How the models compare** (Dec 2026, 140 owner-confirmed repairs from 25 makes, locked away before any training;
-the owner's fix in the model's top 3 / at #1, with the app's evidence and with the model alone; RTX 3070, Q8):
-
-| Model | With evidence | Model alone | Time per answer | Unsupported numbers in 140 answers |
-|---|---|---|---|---|
-| Qwen4-35B-A3B (PC, thinking) | 101 / 50 | 95 / 42 | 159 s | 18 |
-| **Tuned 4B (v3, w 0.3)** | 98 / 46 | 69 / 32 | 18 s | 3 |
-| **Tuned 1.7B (v3, w 0.5)** | 91 / 42 | 67 / 23 | 9 s | 2 |
-| Stock Qwen3-4B-Instruct-2507 | 91 / 40 | 56 / 18 | 18 s | 273 |
-| Stock Qwen3-1.7B | 71 / 44 | 38 / 21 | 5 s | 38 |
-
-With the databases behind it, the tuned 4B is within a few cases of Qwen4 at a ninth of the time, and the tuned
-1.7B is close behind in half that time. Qwen4's advantage is what it knows without help. Training mostly fixed the stock
-models' habit of inventing specs. Full method, blend sweep, judge and audit results:
-[docs/BLEND_SWEEP_V3.md](docs/BLEND_SWEEP_V3.md). Older rounds: [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md),
-[docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md), [docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md).
+How the deck, tuned and PC models compare is near the top of this page: [How well it works](#how-well-it-works).
 
 The deck still ships stock Qwen3 by default. The tuned models (`finetune/`, `colab/`,
 [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md)) are being converted to RKLLM: the 1.7B as the default
