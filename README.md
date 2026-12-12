@@ -135,13 +135,46 @@ data. The model's job is to reason over that evidence and explain it, not to rem
 
 How a question flows from the car and the databases to the model's answer:
 
-![Question flow](docs/images/3_question_flow.png)
+```mermaid
+flowchart TB
+    CAR(["Car"]) -- "KKL cable: Subaru SSM2<br/>OBDLink EX: OBD-II, GM mode 22" --> READ["READ CAR / TEST DRIVE<br/>codes + every supported live reading"]
+    YOU(["You: symptoms, notes,<br/>question (typed or dictated)"]) --> Q["Question / case"]
+
+    READ --> VIN["Vehicle ID<br/>VIN → vin.db / vPIC<br/>ECU ID → romid.db"]
+    VIN --> PICK["Open kb/&lt;make&gt;.db<br/>scoped to year + model"]
+
+    READ --> NORM["telemetry_ref.normalize<br/>raw bytes → named readings"]
+    NORM --> COND["Work out the condition<br/>(idle / cruise / load...)"]
+    COND --> JUDGE["judge: each reading vs telem_zone<br/>→ in / low / high + source"]
+    PICK --> JUDGE
+    JUDGE --> TSUM["Telemetry block<br/>out-of-range first, with where<br/>the manual points"]
+
+    Q --> RET["Retriever (kb_retriever.py)<br/>FTS5 BM25 + vector search, fused"]
+    PICK --> RET
+    READ -- "DTCs" --> PROC["procedures.py<br/>the code's diagnostic tree,<br/>steps about codes answered in Python"]
+    PICK --> PROC
+
+    PROC --> CTX
+    RET --> CTX["Case context<br/>1 manual diagnostic tree<br/>2 baked card causes<br/>3 best other manual page<br/>4 confirmed community fixes<br/>5 same fault on other makes (/wide)"]
+
+    TSUM --> PROMPT
+    CTX --> PROMPT["Prompt = case summary + live data judged<br/>+ earlier visits + evidence with sources<br/>+ rules: use only this, cite it"]
+    HIST[("records/&lt;VIN&gt;.db<br/>this car's past readings,<br/>visits and chat")] -- "same readings last time" --> PROMPT
+
+    PROMPT --> LLM{{"LLM<br/>deck NPU: fine-tuned Qwen3 1.7B<br/>(4B with THINK HARDER)<br/>or home PC: Qwen4 35B, thinking (llama.cpp)<br/>or Qwen3.6 35B / Qwen3-Next 80B (Ollama)"}}
+    LLM --> ANS["Answer: chat, suspects,<br/>Repair Guide, with citations"]
+    ANS --> PARTS["Parts: names from the repair line →<br/>OEM numbers from labor table → QR codes"]
+    ANS --> HIST
+    READ --> HIST
+
+    Q -. "/fsm /torque /fluids:<br/>no model at all" .-> RAW["Manual text and spec rows<br/>straight from the DB"]
+    PICK -.-> RAW
+```
 
 More diagrams (how the databases are built, what's inside each one, what each Brainstorm mode does and saves, how
 the Suspects and Repair Plan screens turn a case into a job, the older one-shot Final Diagnosis, and how cards are
-baked) are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The pictures in [docs/images](docs/images) were drawn
-from an earlier version of those diagrams (before Qwen4 and the Suspects screen); the Mermaid text in
-ARCHITECTURE.md is the current one.
+baked) are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). GitHub draws them from the Mermaid text, so they stay in
+step with the code.
 
 It has to be built this way for two reasons:
 
@@ -318,7 +351,32 @@ it's the order of authority for specs and procedures, not an order the ranking h
    search vectors that are 4x smaller), and keep what the small device has to read short. Card baking is that idea
    applied: the RTX 3070 spends hours so the deck can answer in a moment.
 
-   ![Card baking](docs/images/6_card_baking.png)
+   ```mermaid
+   flowchart TB
+       subgraph J1["Job 1: extract confirmed fixes (small model, Qwen3.5-9B)"]
+           TH["Reddit + forum threads<br/>for this make"] --> F["Keyword filter, no model<br/>(codes, symptoms, 'fixed', 'turned out'...)"]
+           F --> X{{"Model reads each thread → JSON:<br/>car, codes, fix, part, cause bucket,<br/>confirmed? + a quoted sentence as evidence"}}
+           X --> Q{"Is the quote really<br/>in the thread?"}
+           Q -- "no" --> NOPE["Not counted as confirmed"]
+           Q -- "yes" --> C{"Who confirmed it?"}
+           C -- "original poster says it worked<br/>or another owner with the same problem" --> OK[("Confirmed fixes<br/>(work DB)")]
+           C -- "only suggested / unresolved" --> NOPE
+       end
+
+       subgraph J2["Job 2: bake one card per code (Qwen3.6 35B)"]
+           CODES["Every code with a manual procedure<br/>for this model + years<br/>(or 3+ confirmed forum fixes)"] --> GATHER
+           OK --> COUNT["Count confirmed fixes per cause, in SQL<br/>this car's count if 3+ owners of it confirmed,<br/>else every model of the make"]
+           COUNT --> GATHER["Sources for the code, each with an id<br/>· manual definition + diagnostic procedure (+ its 'refer to' pages)<br/>· cause counts + example threads<br/>· TSBs, recalls, complaints for this car"]
+           GATHER --> W{{"Model writes the card as JSON:<br/>summary, causes in count order,<br/>how to check each, test steps.<br/>Every claim cites a source id"}}
+           W --> V{{"Second pass, per cause and step:<br/>does the cited source really support it?<br/>yes / partly / no"}}
+           V -- "no, or cites nothing real" --> DROP["Dropped, kept in dropped_json<br/>for review (wildcard can see them)"]
+           V -- "yes / partly" --> SCRUB["Python scrub: any torque, capacity or<br/>part number the model wrote is replaced<br/>with 'see manual' / 'see parts list'"]
+           SCRUB --> ADD["Python adds specs and book labor<br/>copied from the manual tables"]
+       end
+
+       ADD --> CARD[("dtc_card in kb/&lt;make&gt;.db<br/>+ keyword index + vectors")]
+       CARD --> USE["Given to the model next to the manual's own tree;<br/>specs on it come from the manual tables"]
+   ```
 
    **Why community data belongs next to the manual at all:** factory service manuals are written around the factory's
    own procedures, warranty repairs and liability, for a car that's been maintained by the book. Most cars aren't,

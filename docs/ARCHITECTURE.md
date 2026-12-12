@@ -133,7 +133,7 @@ flowchart TB
     CTX --> PROMPT["Prompt = case summary + live data judged<br/>+ earlier visits + evidence with sources<br/>+ rules: use only this, cite it"]
     HIST[("records/&lt;VIN&gt;.db<br/>this car's past readings,<br/>visits and chat")] -- "same readings last time" --> PROMPT
 
-    PROMPT --> LLM{{"LLM<br/>deck NPU: Qwen3 1.7B / 4B<br/>or home PC: Qwen4 35B (llama.cpp)<br/>or Qwen3.6 35B / Qwen3-Next 80B (Ollama)"}}
+    PROMPT --> LLM{{"LLM<br/>deck NPU: fine-tuned Qwen3 1.7B<br/>(4B with THINK HARDER)<br/>or home PC: Qwen4 35B, thinking (llama.cpp)<br/>or Qwen3.6 35B / Qwen3-Next 80B (Ollama)"}}
     LLM --> ANS["Answer: chat, suspects,<br/>Repair Guide, with citations"]
     ANS --> PARTS["Parts: names from the repair line →<br/>OEM numbers from labor table → QR codes"]
     ANS --> HIST
@@ -162,7 +162,7 @@ flowchart TB
     WHICH -- "plain text" --> C1["Logged: the case notes list<br/>+ this car's chat record"]
     C1 --> C2["Look up evidence for the codes, symptoms,<br/>last questions and this message:<br/>manual tree first, then cards and<br/>owner-confirmed fixes only"]
     C2 --> C3["Prompt: case summary + live data judged<br/>+ evidence + last few exchanges<br/>+ 'weigh the mechanic's own theory:<br/>what fits, what doesn't, quickest test'"]
-    C3 --> C4{{"Chat model<br/>deck: 1.7B (or 4B)<br/>home: Qwen3.6 35B"}}
+    C3 --> C4{{"Chat model<br/>deck: fine-tuned 1.7B (4B with THINK HARDER)<br/>home: Qwen4 35B (llama.cpp) or Qwen3.6 35B (Ollama)"}}
     C4 --> C5["Short conversational answer"]
     C5 --> C6["Answer logged to this car's chat record<br/>and kept for the next turn's context"]
 
@@ -223,7 +223,7 @@ flowchart TB
     LOOK --> PROMPT["Prompt: case + evidence + rules<br/>· up to 5 issues on the PC, 3 on the deck<br/>· likeliest and cheapest to confirm first, say why<br/>· every idea in your notes gets its own issue, for and against<br/>· a part you already replaced is never issue 1<br/>· quote real numbers; never write part numbers or prices"]
 
     PROMPT --> TH{"THINK HARDER<br/>ticked?"}
-    TH -- "no" --> DEEP{{"Deep model writes the plan<br/>deck: Qwen3 4B Instruct<br/>home: Qwen3-Next 80B Instruct"}}
+    TH -- "no" --> DEEP{{"Deep model writes the plan<br/>deck: fine-tuned Qwen3 4B<br/>home: Qwen4 35B (llama.cpp) or Qwen3-Next 80B (Ollama)"}}
     TH -- "yes" --> DRAFT{{"Deep model writes a draft"}}
     DRAFT --> REV{{"Thinking model reviews the draft<br/>against the same case and manual text.<br/>Changes only what the evidence says is wrong,<br/>and says why. Reasoning shown, then hidden"}}
     REV -- "didn't finish or failed" --> KEEP["Draft kept,<br/>marked 'unchecked'"]
