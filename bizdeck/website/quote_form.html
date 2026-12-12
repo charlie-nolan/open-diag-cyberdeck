@@ -1,0 +1,95 @@
+<!-- ============================================================================================
+  "Request a quote" block for your shop website
+  Paste this <section> into index.html where the quote form should go (e.g. right after the hero or
+  just before the footer), and the <style> block into the page's <style> (or keep it here).
+
+  How it reaches the Office app:
+    1. The form posts to Web3Forms (free, no backend: https://web3forms.com). Sign up with the
+       business Gmail address, copy the ACCESS KEY it emails you, and paste it below where it says
+       YOUR-WEB3FORMS-ACCESS-KEY. Every submission arrives in that inbox as an email with the
+       subject "Quote request from the website" and one line per field.
+    2. In Cyberdeck Office > Email > Inbox press "Fetch inbox": those emails show QUOTE in the last
+       column. Select one and press "Make job from this email": the parsed client, car and problem
+       appear for a check, then a client, vehicle and quote job are created and selected under Jobs.
+    3. On Jobs press "Prepare car DB" to build that car's knowledge DB on the PC before the visit.
+
+  Field names (name="...") are what the app parses: keep them if you re-style the form.
+  Formspree works the same way: change the action to https://formspree.io/f/<your id> and drop the
+  access_key line; keep the hidden "_subject" line (Formspree's name for the subject).
+============================================================================================= -->
+
+<style>
+  .quote { max-width: 720px; margin: 0 auto; }
+  .quote form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
+  .quote .full { grid-column: 1 / -1; }
+  .quote label { display: block; font-family: "Barlow Condensed", "Barlow", sans-serif; font-weight: 600;
+                 letter-spacing: .04em; text-transform: uppercase; font-size: 14px; margin-bottom: 4px; opacity: .85; }
+  .quote input, .quote select, .quote textarea {
+    width: 100%; box-sizing: border-box; padding: 11px 12px; font: inherit; font-size: 16px;
+    border: 1px solid rgba(127,127,127,.45); border-radius: 6px; background: transparent; color: inherit; }
+  .quote textarea { min-height: 120px; resize: vertical; }
+  .quote input:focus, .quote textarea:focus { outline: 2px solid currentColor; outline-offset: 1px; }
+  .quote .hint { grid-column: 1 / -1; font-size: 14px; opacity: .75; margin: 0; }
+  .quote .send { grid-column: 1 / -1; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .quote .ok { display: none; padding: 14px 16px; border-radius: 6px; border: 1px solid currentColor; }
+  .quote .ok.show { display: block; }
+  .quote .hp { position: absolute; left: -9999px; }
+  @media (max-width: 640px) { .quote form { grid-template-columns: 1fr; } }
+</style>
+
+<section class="band quote" id="quote">
+  <div class="wrap">
+    <p class="eyebrow">Request a quote</p>
+    <h2>Tell me about the car and what it's doing</h2>
+    <p class="hint">I come to you. You'll get a reply by text or email, usually the same day. No charge for the quote.</p>
+
+    <form id="quote-form" action="https://api.web3forms.com/submit" method="POST">
+      <input type="hidden" name="access_key" value="YOUR-WEB3FORMS-ACCESS-KEY">
+      <input type="hidden" name="subject" value="Quote request from the website">
+      <input type="hidden" name="_subject" value="Quote request from the website">
+      <input type="hidden" name="from_name" value="Website quote form">
+      <input type="checkbox" name="botcheck" class="hp" tabindex="-1" autocomplete="off">
+
+      <div><label for="q-name">Name</label><input id="q-name" name="name" required autocomplete="name"></div>
+      <div><label for="q-phone">Phone</label><input id="q-phone" name="phone" type="tel" required autocomplete="tel"></div>
+      <div class="full"><label for="q-email">Email</label><input id="q-email" name="email" type="email" autocomplete="email"></div>
+
+      <div><label for="q-year">Year</label><input id="q-year" name="year" inputmode="numeric" pattern="(19|20)[0-9]{2}" placeholder="2008" required></div>
+      <div><label for="q-make">Make</label><input id="q-make" name="make" placeholder="Subaru" required></div>
+      <div><label for="q-model">Model</label><input id="q-model" name="model" placeholder="Outback" required></div>
+      <div><label for="q-engine">Engine (if you know it)</label><input id="q-engine" name="engine" placeholder="2.5L"></div>
+      <div><label for="q-vin">VIN (on the dash or door sticker)</label><input id="q-vin" name="vin" maxlength="17" autocapitalize="characters" placeholder="17 characters"></div>
+      <div><label for="q-miles">Miles</label><input id="q-miles" name="miles" inputmode="numeric" placeholder="150000"></div>
+
+      <div class="full"><label for="q-address">Where is the car? (address or neighborhood)</label><input id="q-address" name="address" required autocomplete="street-address"></div>
+      <div class="full"><label for="q-problem">What's wrong? Any codes, noises, when it happens</label>
+        <textarea id="q-problem" name="problem" required placeholder="Check engine light, P0420, rattles at idle when cold..."></textarea></div>
+      <div class="full"><label for="q-when">When works for you?</label><input id="q-when" name="when" placeholder="weekday evenings, Saturday morning..."></div>
+
+      <div class="send">
+        <button class="btn" type="submit">Send quote request</button>
+        <span class="hint" style="margin:0">or text <a href="sms:+15555550100">(555) 555-0100</a></span>
+      </div>
+      <p class="ok full" id="quote-ok">Got it. I'll get back to you shortly with a price.</p>
+    </form>
+  </div>
+</section>
+
+<script>
+  // Sends without leaving the page; falls back to the normal form post if fetch fails.
+  (function () {
+    var f = document.getElementById("quote-form"), ok = document.getElementById("quote-ok");
+    if (!f) return;
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var btn = f.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Sending...";
+      fetch(f.action, { method: "POST", body: new FormData(f), headers: { Accept: "application/json" } })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (j.success === false) throw new Error(j.message || "failed");
+          f.reset(); ok.classList.add("show"); btn.textContent = "Sent";
+        })
+        .catch(function () { btn.disabled = false; btn.textContent = "Send quote request"; f.submit(); });
+    });
+  })();
+</script>

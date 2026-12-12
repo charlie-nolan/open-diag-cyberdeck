@@ -141,6 +141,7 @@ I worked the design through with AI assistants as a sounding board and reference
 | Late Nov | Colab | Community extraction and card baking moved to Google Colab: community data for 27 makes, about 11,000 cards across 20 makes | Free the PC's GPU |
 | Dec 2 | Fine-tuning | Prompts unified in one file; SFT + DPO pipeline for the deck model | The deck's stock answers are too rigid |
 | Dec 4–7 | Wide, then narrow | The model ranks suspects from all the evidence, other makes included; the manual is the final word on specs and the source check; I decide. New Suspects and Repair Plan screens. Qwen4-35B on llama.cpp becomes my Home model after an A/B on owner-confirmed fixes | A 40-year mechanic beats a manual alone |
+| Dec 12 | Shop apps public | Cyberdeck Office (with shopdeck's chart walk inside), the Manual Viewer and Quick Ask join the repo, with business data and personal settings kept out | Show the whole shop workflow, not just the deck |
 
 ---
 

@@ -1,0 +1,611 @@
+{
+ "name": "Multi-point inspection (79 items; add your own in business/templates/inspections/)",
+ "items": [
+  {
+   "section": "Road test",
+   "name": "Engine starts and idles",
+   "how": "Cold start if possible; listen for extended crank, rough idle, noises.",
+   "fail_action": "Diagnose starting/idle fault",
+   "search": "engine idle rough starting"
+  },
+  {
+   "section": "Road test",
+   "name": "Warning lights",
+   "how": "Key on: all lights come on, then go out after start (check engine, ABS, airbag, battery, oil).",
+   "fail_action": "Scan codes for the lamp that stays on",
+   "search": "malfunction indicator lamp warning light"
+  },
+  {
+   "section": "Road test",
+   "name": "Transmission shifts",
+   "how": "Through all gears, up and down; no flare, slip, harsh engagement.",
+   "fail_action": "Diagnose transmission shift concern",
+   "search": "transmission shift quality diagnosis"
+  },
+  {
+   "section": "Road test",
+   "name": "Brakes feel and pull",
+   "how": "Firm pedal, straight stop, no pulsation or noise.",
+   "fail_action": "Brake inspection and repair",
+   "search": "brake pedal pulsation pull"
+  },
+  {
+   "section": "Road test",
+   "name": "Steering and tracking",
+   "how": "No pull, wander, play or noise over bumps.",
+   "fail_action": "Check steering/suspension and alignment",
+   "search": "steering wheel play alignment"
+  },
+  {
+   "section": "Road test",
+   "name": "Noises and vibration",
+   "how": "Note speed/condition when heard.",
+   "fail_action": "Diagnose noise or vibration",
+   "search": "vibration noise diagnosis"
+  },
+  {
+   "section": "Road test",
+   "name": "Cruise, horn, wipers, washers",
+   "how": "Operate each.",
+   "fail_action": "Repair inoperative item",
+   "search": "wiper washer horn inoperative"
+  },
+  {
+   "section": "Road test",
+   "name": "HVAC heat and A/C",
+   "how": "Heat hot, A/C cold within a minute, blower all speeds, defrost clears.",
+   "fail_action": "HVAC diagnosis",
+   "search": "air conditioning performance test heater"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Headlights low/high",
+   "how": "Both sides, aim roughly even.",
+   "fail_action": "Replace bulb / check circuit",
+   "search": "headlight bulb replacement"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Tail, brake, reverse lights",
+   "how": "Helper or reflection.",
+   "fail_action": "Replace bulb / check brake switch",
+   "search": "brake lamp stop light switch"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Turn signals and hazards",
+   "how": "All four, flash rate normal.",
+   "fail_action": "Replace bulb / flasher",
+   "search": "turn signal flasher"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "License plate and marker lights",
+   "how": "",
+   "fail_action": "Replace bulb",
+   "search": "license plate lamp"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Windshield and glass",
+   "how": "Cracks in driver's view, chips that can be repaired, wiper streaks.",
+   "fail_action": "Windshield repair/replacement",
+   "warn_action": "Chip repair before it spreads",
+   "search": "windshield replacement"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Wiper blades",
+   "how": "Tears, hardening, chatter.",
+   "fail_action": "Replace wiper blades",
+   "search": "wiper blade"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Mirrors, door handles, locks",
+   "how": "",
+   "fail_action": "Repair as noted",
+   "search": "door lock mirror"
+  },
+  {
+   "section": "Exterior and lights",
+   "name": "Body and rust",
+   "how": "Rocker panels, wheel arches, frame rails (structural rust = fail).",
+   "fail_action": "Structural rust: assess before any repair",
+   "warn_action": "Surface rust noted",
+   "search": "body corrosion"
+  },
+  {
+   "section": "Under hood",
+   "name": "Engine oil level and condition",
+   "how": "Dipstick: level between marks, colour, fuel or coolant smell, milky.",
+   "fail_action": "Oil change / investigate contamination",
+   "warn_action": "Top up; oil change due soon",
+   "search": "engine oil level check"
+  },
+  {
+   "section": "Under hood",
+   "name": "Oil leaks",
+   "how": "Valve covers, oil pan, front/rear main, filter, drain plug.",
+   "fail_action": "Repair oil leak at noted location",
+   "warn_action": "Seep noted; monitor",
+   "search": "oil leak valve cover gasket"
+  },
+  {
+   "section": "Under hood",
+   "name": "Coolant level and condition",
+   "how": "Reservoir between marks, colour right for the car, oil film, rust.",
+   "fail_action": "Cooling system service / find leak",
+   "warn_action": "Top up; check for leak",
+   "search": "coolant level check engine coolant"
+  },
+  {
+   "section": "Under hood",
+   "name": "Coolant leaks and hoses",
+   "how": "Hoses soft/swollen/cracked, clamps, radiator seams, water pump weep hole.",
+   "fail_action": "Replace leaking hose/component",
+   "search": "radiator hose water pump leak"
+  },
+  {
+   "section": "Under hood",
+   "name": "Radiator cap and pressure test",
+   "how": "Cap seal; pressure test if any coolant loss.",
+   "measure": "psi",
+   "fail_action": "Replace cap / repair leak found under pressure",
+   "search": "cooling system pressure test radiator cap"
+  },
+  {
+   "section": "Under hood",
+   "name": "Drive belt(s)",
+   "how": "Cracks, glazing, fraying; tensioner travel; squeal.",
+   "fail_action": "Replace drive belt (and tensioner if weak)",
+   "warn_action": "Belt aging; replace at next service",
+   "search": "drive belt inspection tension"
+  },
+  {
+   "section": "Under hood",
+   "name": "Timing belt interval",
+   "how": "From records/interval table: due by miles or age?",
+   "fail_action": "Timing belt overdue: replace",
+   "warn_action": "Timing belt due within 10k",
+   "search": "timing belt replacement interval"
+  },
+  {
+   "section": "Under hood",
+   "name": "Battery test",
+   "how": "Voltage rested; load/conductance test; date code.",
+   "measure": "V",
+   "ok": 12.5,
+   "warn": 12.3,
+   "fail_action": "Replace battery (fails load test)",
+   "warn_action": "Battery weak; charge and retest",
+   "search": "battery test state of charge"
+  },
+  {
+   "section": "Under hood",
+   "name": "Battery terminals and cables",
+   "how": "Corrosion, tightness, hold-down.",
+   "fail_action": "Clean/replace terminals, secure battery",
+   "search": "battery cable terminal corrosion"
+  },
+  {
+   "section": "Under hood",
+   "name": "Charging system",
+   "how": "Running voltage at battery, with loads on.",
+   "measure": "V",
+   "fail_action": "Charging system diagnosis",
+   "search": "charging system test alternator output"
+  },
+  {
+   "section": "Under hood",
+   "name": "Air filter",
+   "how": "Hold to light; debris.",
+   "fail_action": "Replace engine air filter",
+   "warn_action": "Air filter dirty; replace soon",
+   "search": "air cleaner element replacement"
+  },
+  {
+   "section": "Under hood",
+   "name": "Cabin air filter",
+   "how": "",
+   "fail_action": "Replace cabin air filter",
+   "search": "cabin air filter replacement"
+  },
+  {
+   "section": "Under hood",
+   "name": "Brake fluid level and condition",
+   "how": "Level, colour, moisture test strip if available.",
+   "fail_action": "Brake fluid flush",
+   "warn_action": "Brake fluid darkening; flush at next service",
+   "search": "brake fluid replacement"
+  },
+  {
+   "section": "Under hood",
+   "name": "Power steering fluid",
+   "how": "Level and condition (if hydraulic).",
+   "fail_action": "Top up / find leak",
+   "search": "power steering fluid level"
+  },
+  {
+   "section": "Under hood",
+   "name": "Transmission fluid",
+   "how": "Level and condition where checkable; smell burnt.",
+   "fail_action": "Transmission service / investigate",
+   "warn_action": "Fluid discoloured; service soon",
+   "search": "transmission fluid level check"
+  },
+  {
+   "section": "Under hood",
+   "name": "Washer fluid",
+   "how": "",
+   "fail_action": "Fill washer fluid",
+   "search": "washer fluid"
+  },
+  {
+   "section": "Under hood",
+   "name": "Vacuum hoses and PCV",
+   "how": "Cracked, collapsed, disconnected; PCV valve rattles.",
+   "fail_action": "Replace hose/PCV",
+   "search": "PCV valve vacuum hose"
+  },
+  {
+   "section": "Under hood",
+   "name": "Wiring and connectors",
+   "how": "Chafed harness, rodent damage, melted connectors.",
+   "fail_action": "Repair wiring at noted location",
+   "search": "wiring harness repair"
+  },
+  {
+   "section": "Under hood",
+   "name": "Fuel lines and fuel smell",
+   "how": "",
+   "fail_action": "Repair fuel leak (safety)",
+   "search": "fuel line leak inspection"
+  },
+  {
+   "section": "Under hood",
+   "name": "Exhaust manifold / leaks under hood",
+   "how": "Ticking on cold start, soot at joints.",
+   "fail_action": "Repair exhaust leak",
+   "search": "exhaust manifold gasket leak"
+  },
+  {
+   "section": "Under hood",
+   "name": "Engine mounts",
+   "how": "Rock the engine in gear with brake held; cracked rubber, collapsed mount.",
+   "fail_action": "Replace engine/transmission mount",
+   "search": "engine mount inspection"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "LF tread depth",
+   "how": "Inner, centre, outer; record lowest.",
+   "measure": "32nds",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace tire (tread at or below 3/32 in)",
+   "warn_action": "Tire wearing; plan replacement",
+   "search": "tire tread depth wear"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "RF tread depth",
+   "how": "",
+   "measure": "32nds",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace tire (tread at or below 3/32 in)",
+   "warn_action": "Tire wearing; plan replacement",
+   "search": "tire tread depth wear"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "LR tread depth",
+   "how": "",
+   "measure": "32nds",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace tire (tread at or below 3/32 in)",
+   "warn_action": "Tire wearing; plan replacement",
+   "search": "tire tread depth wear"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "RR tread depth",
+   "how": "",
+   "measure": "32nds",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace tire (tread at or below 3/32 in)",
+   "warn_action": "Tire wearing; plan replacement",
+   "search": "tire tread depth wear"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "Spare tire and jack",
+   "how": "Pressure, condition, tools present.",
+   "fail_action": "Service spare / supply jack",
+   "search": "spare tire"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "Tire pressures set",
+   "how": "To door placard.",
+   "measure": "psi",
+   "fail_action": "Adjust pressures",
+   "search": "tire pressure placard"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "Tire wear pattern",
+   "how": "Inner/outer edge, cupping, feathering (alignment or suspension).",
+   "fail_action": "Alignment check / suspension inspection",
+   "search": "tire wear pattern alignment"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "Tire damage and age",
+   "how": "Sidewall cracks, bulges, DOT date over 6 years.",
+   "fail_action": "Replace damaged/aged tire",
+   "search": "tire sidewall damage"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "Wheel lug torque",
+   "how": "Torque to spec with a torque wrench.",
+   "measure": "ft-lb",
+   "fail_action": "Retorque lug nuts",
+   "search": "wheel nut torque specification"
+  },
+  {
+   "section": "Tires and wheels",
+   "name": "Wheel bearings",
+   "how": "Spin, rock at 12/6, noise.",
+   "fail_action": "Replace wheel bearing",
+   "search": "wheel bearing play inspection"
+  },
+  {
+   "section": "Brakes",
+   "name": "LF pad thickness",
+   "how": "Thinnest pad.",
+   "measure": "mm",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace brake pads (3 mm or less)",
+   "warn_action": "Pads getting thin; recheck next visit",
+   "search": "brake pad thickness inspection"
+  },
+  {
+   "section": "Brakes",
+   "name": "RF pad thickness",
+   "how": "",
+   "measure": "mm",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace brake pads (3 mm or less)",
+   "warn_action": "Pads getting thin; recheck next visit",
+   "search": "brake pad thickness inspection"
+  },
+  {
+   "section": "Brakes",
+   "name": "LR pad/shoe thickness",
+   "how": "",
+   "measure": "mm",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace brake pads (3 mm or less)",
+   "warn_action": "Pads getting thin; recheck next visit",
+   "search": "brake pad thickness inspection"
+  },
+  {
+   "section": "Brakes",
+   "name": "RR pad/shoe thickness",
+   "how": "",
+   "measure": "mm",
+   "ok": 6,
+   "warn": 4,
+   "fail_action": "Replace brake pads (3 mm or less)",
+   "warn_action": "Pads getting thin; recheck next visit",
+   "search": "brake pad thickness inspection"
+  },
+  {
+   "section": "Brakes",
+   "name": "Rotor condition",
+   "how": "Scoring, lip, heat spots, thickness vs min stamped.",
+   "measure": "mm",
+   "fail_action": "Replace/machine rotors",
+   "warn_action": "Rotors wearing; measure at next service",
+   "search": "brake disc minimum thickness"
+  },
+  {
+   "section": "Brakes",
+   "name": "Calipers and slides",
+   "how": "Even pad wear side to side, slide pins free, no leaks.",
+   "fail_action": "Service/replace caliper",
+   "search": "caliper slide pin lubrication"
+  },
+  {
+   "section": "Brakes",
+   "name": "Brake hoses and lines",
+   "how": "Cracks, bulges, rust on hard lines, leaks.",
+   "fail_action": "Replace brake hose/line (safety)",
+   "search": "brake hose inspection"
+  },
+  {
+   "section": "Brakes",
+   "name": "Parking brake",
+   "how": "Holds on slope, clicks within range.",
+   "fail_action": "Adjust/repair parking brake",
+   "search": "parking brake adjustment"
+  },
+  {
+   "section": "Brakes",
+   "name": "ABS / wheel speed sensors",
+   "how": "Lamp off, sensor wiring intact.",
+   "fail_action": "ABS diagnosis",
+   "search": "ABS wheel speed sensor"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Exhaust system",
+   "how": "Leaks, rust-through, hangers, heat shields rattling, catalyst damage.",
+   "fail_action": "Repair exhaust at noted location",
+   "warn_action": "Exhaust rusting; monitor",
+   "search": "exhaust system inspection leak"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Shocks and struts",
+   "how": "Leaking, bounce test, mounts.",
+   "fail_action": "Replace shocks/struts",
+   "search": "shock absorber strut leak inspection"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Springs",
+   "how": "Broken coil, sagging.",
+   "fail_action": "Replace spring",
+   "search": "coil spring broken"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Ball joints",
+   "how": "Pry test for play; boot torn.",
+   "fail_action": "Replace ball joint",
+   "search": "ball joint inspection play"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Tie rod ends",
+   "how": "Rock wheel 3/9; boot.",
+   "fail_action": "Replace tie rod end, then align",
+   "search": "tie rod end play inspection"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Control arm bushings",
+   "how": "Cracks, movement.",
+   "fail_action": "Replace bushing/arm",
+   "search": "control arm bushing"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Sway bar links and bushings",
+   "how": "Clunk over bumps; play.",
+   "fail_action": "Replace sway bar link",
+   "search": "stabilizer link bushing"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "CV axles and boots",
+   "how": "Torn boot, grease flung, click on turns.",
+   "fail_action": "Replace CV axle/boot",
+   "search": "CV joint boot inspection"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Driveshaft and U-joints",
+   "how": "Play, rust dust.",
+   "fail_action": "Replace U-joint/driveshaft",
+   "search": "universal joint driveshaft inspection"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Differential / transfer case",
+   "how": "Leaks, level.",
+   "fail_action": "Repair leak / service",
+   "search": "differential oil level"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Fuel tank and lines",
+   "how": "Straps, rust, leaks.",
+   "fail_action": "Repair (safety)",
+   "search": "fuel tank strap"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Steering rack and pump",
+   "how": "Leaks at boots, hose fittings.",
+   "fail_action": "Repair steering leak",
+   "search": "steering gear leak"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Frame and subframe",
+   "how": "Rust-through, bent, cracked welds.",
+   "fail_action": "Structural: assess before driving",
+   "search": "frame inspection corrosion"
+  },
+  {
+   "section": "Under vehicle",
+   "name": "Underbody leaks (general)",
+   "how": "Oil, coolant, fuel, trans; mark source.",
+   "fail_action": "Repair leak",
+   "search": "fluid leak diagnosis"
+  },
+  {
+   "section": "Interior and safety",
+   "name": "Seat belts",
+   "how": "Latch, retract, webbing.",
+   "fail_action": "Replace seat belt (safety)",
+   "search": "seat belt inspection"
+  },
+  {
+   "section": "Interior and safety",
+   "name": "Airbag lamp",
+   "how": "Comes on and goes off.",
+   "fail_action": "SRS diagnosis",
+   "search": "airbag warning lamp"
+  },
+  {
+   "section": "Interior and safety",
+   "name": "Interior lights and gauges",
+   "how": "",
+   "fail_action": "Repair as noted",
+   "search": "instrument cluster"
+  },
+  {
+   "section": "Interior and safety",
+   "name": "Power windows and locks",
+   "how": "",
+   "fail_action": "Repair as noted",
+   "search": "power window regulator"
+  },
+  {
+   "section": "Interior and safety",
+   "name": "Pedal pads and floor mats",
+   "how": "Mat not jamming pedals.",
+   "fail_action": "Correct pedal obstruction",
+   "search": "accelerator pedal"
+  },
+  {
+   "section": "Scan and records",
+   "name": "Stored and pending codes",
+   "how": "Scan all modules; note freeze frame.",
+   "fail_action": "Diagnose stored codes",
+   "search": "diagnostic trouble code retrieval"
+  },
+  {
+   "section": "Scan and records",
+   "name": "Readiness monitors",
+   "how": "For emissions test.",
+   "warn_action": "Monitors not ready; drive cycle",
+   "search": "readiness monitor drive cycle"
+  },
+  {
+   "section": "Scan and records",
+   "name": "Maintenance due by interval",
+   "how": "Compare mileage with the maintenance schedule.",
+   "warn_action": "Services due per schedule",
+   "search": "maintenance schedule service interval"
+  },
+  {
+   "section": "Scan and records",
+   "name": "Open recalls",
+   "how": "From the make DB / NHTSA by VIN.",
+   "warn_action": "Recall open: dealer repairs free",
+   "search": "recall"
+  }
+ ]
+}
