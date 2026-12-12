@@ -1,0 +1,309 @@
+{
+ "n": 140,
+ "fair": 110,
+ "models": [
+  {
+   "key": "stock_4b_2507",
+   "label": "Stock Qwen3-4B",
+   "rag": {
+    "top3_fair": 89,
+    "top1_fair": 39,
+    "top3_all": 91,
+    "top1_all": 40,
+    "rank_hist": [
+     40,
+     40,
+     11,
+     49
+    ],
+    "avg_tok": 1229,
+    "avg_s": 17.7,
+    "tok_s": 71.8,
+    "cap": 49,
+    "no_suspects": 0
+   },
+   "norag": {
+    "top3_fair": 54,
+    "top1_fair": 17,
+    "top3_all": 56,
+    "top1_all": 18,
+    "rank_hist": [
+     18,
+     31,
+     7,
+     84
+    ],
+    "avg_tok": 1128,
+    "avg_s": 15.1,
+    "tok_s": 76.0,
+    "cap": 22,
+    "no_suspects": 0
+   },
+   "unsourced": 273,
+   "checked": 458,
+   "answers_unsourced": 104,
+   "claude_rag_top3_fair": 90,
+   "claude_rag_top1": 43
+  },
+  {
+   "key": "v1_qlora_3070",
+   "label": "v1 QLoRA (3070)",
+   "rag": {
+    "top3_fair": 78,
+    "top1_fair": 42,
+    "top3_all": 80,
+    "top1_all": 43,
+    "rank_hist": [
+     43,
+     31,
+     6,
+     60
+    ],
+    "avg_tok": 856,
+    "avg_s": 12.4,
+    "tok_s": 72.2,
+    "cap": 1,
+    "no_suspects": 0
+   },
+   "norag": {
+    "top3_fair": 44,
+    "top1_fair": 29,
+    "top3_all": 47,
+    "top1_all": 29,
+    "rank_hist": [
+     29,
+     12,
+     6,
+     93
+    ],
+    "avg_tok": 818,
+    "avg_s": 11.0,
+    "tok_s": 76.5,
+    "cap": 7,
+    "no_suspects": 2
+   },
+   "unsourced": 41,
+   "checked": 137,
+   "answers_unsourced": 24,
+   "claude_rag_top3_fair": 82,
+   "claude_rag_top1": 46
+  },
+  {
+   "key": "v1_bf16_colab",
+   "label": "v1 BF16 (Colab)",
+   "rag": {
+    "top3_fair": 89,
+    "top1_fair": 38,
+    "top3_all": 92,
+    "top1_all": 39,
+    "rank_hist": [
+     39,
+     39,
+     14,
+     48
+    ],
+    "avg_tok": 932,
+    "avg_s": 13.5,
+    "tok_s": 72.0,
+    "cap": 0,
+    "no_suspects": 0
+   },
+   "norag": {
+    "top3_fair": 58,
+    "top1_fair": 32,
+    "top3_all": 62,
+    "top1_all": 33,
+    "rank_hist": [
+     33,
+     15,
+     14,
+     78
+    ],
+    "avg_tok": 888,
+    "avg_s": 11.9,
+    "tok_s": 76.3,
+    "cap": 2,
+    "no_suspects": 0
+   },
+   "unsourced": 29,
+   "checked": 116,
+   "answers_unsourced": 18,
+   "claude_rag_top3_fair": 88,
+   "claude_rag_top1": 41
+  },
+  {
+   "key": "v2_stage1_sft",
+   "label": "v2 SFT only",
+   "rag": {
+    "top3_fair": 82,
+    "top1_fair": 42,
+    "top3_all": 85,
+    "top1_all": 43,
+    "rank_hist": [
+     43,
+     33,
+     9,
+     55
+    ],
+    "avg_tok": 984,
+    "avg_s": 14.3,
+    "tok_s": 72.0,
+    "cap": 10,
+    "no_suspects": 0
+   },
+   "norag": {
+    "top3_fair": 59,
+    "top1_fair": 33,
+    "top3_all": 61,
+    "top1_all": 33,
+    "rank_hist": [
+     33,
+     21,
+     7,
+     79
+    ],
+    "avg_tok": 846,
+    "avg_s": 11.4,
+    "tok_s": 76.3,
+    "cap": 0,
+    "no_suspects": 0
+   },
+   "unsourced": 1,
+   "checked": 93,
+   "answers_unsourced": 1
+  },
+  {
+   "key": "v2_stage2_dpo",
+   "label": "v2 DPO only",
+   "rag": {
+    "top3_fair": 85,
+    "top1_fair": 39,
+    "top3_all": 89,
+    "top1_all": 41,
+    "rank_hist": [
+     41,
+     35,
+     13,
+     51
+    ],
+    "avg_tok": 1001,
+    "avg_s": 14.6,
+    "tok_s": 71.2,
+    "cap": 10,
+    "no_suspects": 0
+   },
+   "norag": {
+    "top3_fair": 58,
+    "top1_fair": 30,
+    "top3_all": 61,
+    "top1_all": 31,
+    "rank_hist": [
+     31,
+     19,
+     11,
+     79
+    ],
+    "avg_tok": 841,
+    "avg_s": 11.4,
+    "tok_s": 75.4,
+    "cap": 0,
+    "no_suspects": 0
+   },
+   "unsourced": 0,
+   "checked": 89,
+   "answers_unsourced": 0
+  },
+  {
+   "key": "v2_stage3_soup",
+   "label": "v2 Soup (shipped)",
+   "rag": {
+    "top3_fair": 85,
+    "top1_fair": 40,
+    "top3_all": 90,
+    "top1_all": 42,
+    "rank_hist": [
+     42,
+     30,
+     18,
+     50
+    ],
+    "avg_tok": 1000,
+    "avg_s": 14.5,
+    "tok_s": 72.0,
+    "cap": 9,
+    "no_suspects": 0
+   },
+   "norag": {
+    "top3_fair": 54,
+    "top1_fair": 36,
+    "top3_all": 60,
+    "top1_all": 36,
+    "rank_hist": [
+     36,
+     18,
+     6,
+     80
+    ],
+    "avg_tok": 845,
+    "avg_s": 11.4,
+    "tok_s": 76.4,
+    "cap": 1,
+    "no_suspects": 0
+   },
+   "unsourced": 0,
+   "checked": 102,
+   "answers_unsourced": 0,
+   "claude_rag_top3_fair": 85,
+   "claude_rag_top1": 41
+  }
+ ],
+ "qwen4_10": {
+  "answers": 20,
+  "overruns": 3,
+  "avg_s_rag": 155.0,
+  "found_rag": 5,
+  "v2_found_same_10": 7,
+  "answered": 7,
+  "found_when_answered": 5
+ },
+ "note": "140 held-out owner-confirmed repairs (holdout_threads.json, scrubbed from all training data). SUSPECTS prompt as the deck sends it; GGUF Q8_0 on llama.cpp, temperature 0, 1300 new tokens. Ranks graded by gemma4:12b (agreed with a blind human-style grade on 91-95% of hit/miss); fair = 110 cases (30 long shots excluded).",
+ "abc_blind": {
+  "note": "35 val_multimake cases, 4 answers shuffled and unlabelled, scored 0-2 each (max 70)",
+  "models": [
+   {
+    "label": "Stock Qwen3-4B",
+    "total": 41.0,
+    "diagnosis": 19.0,
+    "traps": 7.5,
+    "chat": 14.5
+   },
+   {
+    "label": "v1 QLoRA (3070)",
+    "total": 60.0,
+    "diagnosis": 30.5,
+    "traps": 13.5,
+    "chat": 16.0
+   },
+   {
+    "label": "v1 BF16 (Colab)",
+    "total": 60.5,
+    "diagnosis": 30.0,
+    "traps": 14.0,
+    "chat": 16.5
+   },
+   {
+    "label": "v2 Soup (shipped)",
+    "total": 48.0,
+    "diagnosis": 20.5,
+    "traps": 10.5,
+    "chat": 17.0
+   }
+  ]
+ },
+ "weights": {
+  "note": "bf16 elements that differ between stages (4.02 B elements)",
+  "cpt_to_sft_pct": 58.5,
+  "sft_to_dpo_pct": 0.37,
+  "soup_formula": "0.7*DPO + 0.3*SFT"
+ }
+}
