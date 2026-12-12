@@ -10,6 +10,14 @@ Quoted manual text inside the answers is replaced with `[manual quote removed]`:
 **Symptoms:** stalls when stopped (sometimes); rpm's bounce up and down (when idle)  
 **What fixed it (owner-confirmed, never shown to the model):** replaced the vtec solenoid gasket
 
+### 1.7B stock Qwen3-1.7B
+
+judge #2 · audit #2 · 441 tokens · manual citations 4
+
+- **First check:** Check engine oil level and VTEC oil pressure switch continuity. If oil level is low, adjust; if continuity is poor, replace switch.
+- **1. VTEC Oil Pressure Switch** (repair: Replace VTEC oil pressure switch)
+- **2. VTEC Solenoid Gasket Leak** (repair: Replace VTEC solenoid gasket)
+
 ### 1.7B w 0.0 (pure SFT)
 
 judge #2 · audit #2 · 1127 tokens · manual citations 12
@@ -64,13 +72,16 @@ judge miss · audit miss · 1504 tokens · manual citations 13
 - **2. Faulty VTEC oil pressure switch** (repair: Replace the VTEC oil pressure switch.)
 - **3. Oil level or oil condition (oil pressure)** (repair: Adjust or replace engine oil to the proper level, then retest.)
 
-### 1.7B stock Qwen3-1.7B
 
-judge #2 · audit #2 · 441 tokens · manual citations 4
 
-- **First check:** Check engine oil level and VTEC oil pressure switch continuity. If oil level is low, adjust; if continuity is poor, replace switch.
-- **1. VTEC Oil Pressure Switch** (repair: Replace VTEC oil pressure switch)
-- **2. VTEC Solenoid Gasket Leak** (repair: Replace VTEC solenoid gasket)
+### 4B stock Qwen3-4B
+
+judge #2 · audit #2 · 1166 tokens · manual citations 11
+
+- **First check:** Check engine oil level and perform VTEC test with HDS to see if the system passes; if it fails, proceed to check for open circuits in the VTEC oil pressure switch signal or ground; if it passes, suspect a faulty VTEC solenoid gasket or idle control issue [M2]
+- **1. VTEC oil pressure switch failure** (repair: Replace VTEC oil pressure switch)
+- **2. Leaking VTEC solenoid gasket** (repair: Replace VTEC solenoid assembly)
+- **3. Idle control system malfunction (IACV or throttle body)** (repair: Perform idle relearn or replace IACV)
 
 ### 4B w 0.0 (pure SFT)
 
@@ -126,15 +137,6 @@ judge #2 · audit #2 · 1984 tokens · manual citations 28
 - **2. VTEC solenoid assembly stuck open or leaking oil** (repair: replace the VTEC solenoid valve, then recheck the idle and the VTEC TEST.)
 - **3. Idle control side — throttle body, idle air control, vacuum leaks, or oil pressure sensor circuit** (repair: replace the faulty idle-control component, relearn, and recheck idle.)
 
-### 4B stock Qwen3-4B
-
-judge #2 · audit #2 · 1166 tokens · manual citations 11
-
-- **First check:** Check engine oil level and perform VTEC test with HDS to see if the system passes; if it fails, proceed to check for open circuits in the VTEC oil pressure switch signal or ground; if it passes, suspect a faulty VTEC solenoid gasket or idle control issue [M2]
-- **1. VTEC oil pressure switch failure** (repair: Replace VTEC oil pressure switch)
-- **2. Leaking VTEC solenoid gasket** (repair: Replace VTEC solenoid assembly)
-- **3. Idle control system malfunction (IACV or throttle body)** (repair: Perform idle relearn or replace IACV)
-
 ### 4B v2 Soup (shipped, Dec 10)
 
 judge #1 · audit #1 · 1166 tokens · manual citations 14
@@ -150,6 +152,14 @@ judge #1 · audit #1 · 1166 tokens · manual citations 14
 
 **Symptoms:** misfire occurring at the low RPM range (0-3k) (cold start, then warms up and stops misfiring but SES light remains on)  
 **What fixed it (owner-confirmed, never shown to the model):** replaced ESS (eccentric shaft sensor) and valve cover gasket
+
+### 1.7B stock Qwen3-1.7B
+
+judge miss · audit miss · 579 tokens · manual citations 2
+
+- **First check:** Visual inspection of coil pack (tool: eyes) -> looks burnt [2016 Bmw 328i] [O2] points to suspect 1 / No visual inspection of coil pack [O3] points to suspect 2
+- **1. Coil Packs** (repair: Replace coil pack (266))
+- **2. Spark Plugs** (repair: Replace spark plugs (847))
 
 ### 1.7B w 0.0 (pure SFT)
 
@@ -205,13 +215,15 @@ judge #3 · audit #3 · 1391 tokens · manual citations 2
 - **2. Cylinder 5 spark plug** (repair: Replace the confirmed faulty plug and retest.)
 - **3. Cylinder 5 intake or fuel delivery** (repair: Repair or replace the confirmed faulty component.)
 
-### 1.7B stock Qwen3-1.7B
 
-judge miss · audit miss · 579 tokens · manual citations 2
+### 4B stock Qwen3-4B
 
-- **First check:** Visual inspection of coil pack (tool: eyes) -> looks burnt [2016 Bmw 328i] [O2] points to suspect 1 / No visual inspection of coil pack [O3] points to suspect 2
-- **1. Coil Packs** (repair: Replace coil pack (266))
-- **2. Spark Plugs** (repair: Replace spark plugs (847))
+judge #2 · audit #2 · 1299 tokens · manual citations 1
+
+- **First check:** Inspect the CCV top hose for cracks, cuts, or leaks: no visible damage points to coil or plug issues / visible damage points to CCV hose failure [F1]
+- **1. CCV top hose** (repair: Replace CCV top hose)
+- **2. Eccentric Shaft Sensor (ESS)** (repair: Replace eccentric shaft sensor)
+- **3. Spark plugs** (repair: Replace spark plugs)
 
 ### 4B w 0.0 (pure SFT)
 
@@ -267,15 +279,6 @@ judge #2 · audit #2 · 1556 tokens · manual citations 6
 - **2. Cylinder 5 fuel delivery or intake leak at low load** (repair: Repair the leaking CCV hose or intake leak, then retest cold start.)
 - **3. Cylinder 5 injector or its circuit** (repair: Replace the failed injector and repair any damaged injector harness.)
 
-### 4B stock Qwen3-4B
-
-judge #2 · audit #2 · 1299 tokens · manual citations 1
-
-- **First check:** Inspect the CCV top hose for cracks, cuts, or leaks: no visible damage points to coil or plug issues / visible damage points to CCV hose failure [F1]
-- **1. CCV top hose** (repair: Replace CCV top hose)
-- **2. Eccentric Shaft Sensor (ESS)** (repair: Replace eccentric shaft sensor)
-- **3. Spark plugs** (repair: Replace spark plugs)
-
 ### 4B v2 Soup (shipped, Dec 10)
 
 judge miss · audit miss · 1140 tokens · manual citations 3
@@ -291,6 +294,14 @@ judge miss · audit miss · 1140 tokens · manual citations 3
 
 **Symptoms:** stutter/shudder while driving; CEL on  
 **What fixed it (owner-confirmed, never shown to the model):** replaced coil pack with Import Direct brand
+
+### 1.7B stock Qwen3-1.7B
+
+judge #2 · audit #2 · 539 tokens · manual citations 0
+
+- **First check:** Inspect the aftermarket alarm system wiring for shorts [F1]: This is the most likely suspect because the owner reported that disconnecting the alarm system resolved the issue, and it is a common cause of P0301 and P0302 misfires.
+- **1. Alarm wiring** (repair: Disconnect and inspect the aftermarket alarm system wiring)
+- **2. Coil packs** (repair: Replace the coil pack)
 
 ### 1.7B w 0.0 (pure SFT)
 
@@ -346,13 +357,16 @@ judge #1 · audit #1 · 1285 tokens · manual citations 1
 - **2. Cylinder 1 spark plug** (repair: Replace the faulty plug and retest.)
 - **3. Fuel delivery / injector / fuel pressure** (repair: Repair or replace the faulty injector, wiring, or fuel delivery section.)
 
-### 1.7B stock Qwen3-1.7B
 
-judge #2 · audit #2 · 539 tokens · manual citations 0
+### 4B stock Qwen3-4B
 
-- **First check:** Inspect the aftermarket alarm system wiring for shorts [F1]: This is the most likely suspect because the owner reported that disconnecting the alarm system resolved the issue, and it is a common cause of P0301 and P0302 misfires.
-- **1. Alarm wiring** (repair: Disconnect and inspect the aftermarket alarm system wiring)
-- **2. Coil packs** (repair: Replace the coil pack)
+judge #2 · audit #2 · 1195 tokens · manual citations 2
+
+- **First check:** Disconnect aftermarket alarm system wiring and observe if misfire codes clear or symptoms resolve: misfire codes clear and vehicle runs smoothly points to alarm wiring misfire / codes remain and symptoms persist points to ignition system (coil or plug) issue [O4]
+- **1. Aftermarket alarm wiring** (repair: Disconnect and inspect aftermarket alarm wiring; ensure no shorts or grounding to engine or ECU)
+- **2. Coil pack (cylinder 1 or 2)** (repair: Replace faulty coil pack (cylinder 1 or 2))
+- **3. Spark plugs (cylinder 1 or 2)** (repair: Replace spark plugs (cylinder 1 and 2))
+
 
 ### 4B w 0.0 (pure SFT)
 
@@ -407,14 +421,6 @@ judge #2 · audit #2 · 1429 tokens · manual citations 8
 - **2. ignition coil pack or coil installation fault** (repair: correct installation, repair damaged wiring, retest)
 - **3. fuel delivery or intake-side contamination causing two adjacent cylinders to misfire** (repair: clean intake and injectors, correct fuel delivery fault found)
 
-### 4B stock Qwen3-4B
-
-judge #2 · audit #2 · 1195 tokens · manual citations 2
-
-- **First check:** Disconnect aftermarket alarm system wiring and observe if misfire codes clear or symptoms resolve: misfire codes clear and vehicle runs smoothly points to alarm wiring misfire / codes remain and symptoms persist points to ignition system (coil or plug) issue [O4]
-- **1. Aftermarket alarm wiring** (repair: Disconnect and inspect aftermarket alarm wiring; ensure no shorts or grounding to engine or ECU)
-- **2. Coil pack (cylinder 1 or 2)** (repair: Replace faulty coil pack (cylinder 1 or 2))
-- **3. Spark plugs (cylinder 1 or 2)** (repair: Replace spark plugs (cylinder 1 and 2))
 
 ### 4B v2 Soup (shipped, Dec 10)
 
