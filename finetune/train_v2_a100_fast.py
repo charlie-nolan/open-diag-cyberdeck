@@ -1,4 +1,7 @@
 """A100/GPU-OPTIMIZED Stage 0 -> 1 -> 2 -> 3 Pipeline (drop-in replacement for Cell 2)
+
+Run by exec() inside its notebook: DATA_V2, MODELS_V2, DRIVE_DIR, TARGETS, TARGETS_TO_RUN and the RUN_*/BUILD_*/MIX_* switches come from the notebook's Cell 1, which is why
+ruff.toml turns off the undefined-name check (F821) for this file.
 """
 import gc, gzip, json, os, random, re, shutil, subprocess, sys, time
 import torch

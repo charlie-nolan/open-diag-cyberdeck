@@ -1,0 +1,3 @@
+[lint.per-file-ignores]
+"finetune/train_v2_a100_fast.py" = ["F821"]
+"finetune/train_v3_dpo.py" = ["F821"]

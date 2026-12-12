@@ -14,6 +14,9 @@ What changed from v2 (findings of the 2026-12-10 held-out test, docs/BENCHMARK_V
     v2's own checks still apply (format, ruled-out repeats, sources, invented numbers
     via faithfulness.check, missed fix, length). v2's cached 4B pairs are reused (same SFT model, so on-policy).
  4. The 140 benchmark threads (holdout_threads.json) are checked against the training rows before anything runs.
+
+Run by exec() inside its notebook: DATA_V2, MODELS_V2, V3_TARGETS and the DPO_*/PROBE_*/SOUP_* settings come from the notebook's Cell 1, which is why
+ruff.toml turns off the undefined-name check (F821) for this file.
 """
 import gc, gzip, json, os, random, re, shutil, time
 from collections import Counter
