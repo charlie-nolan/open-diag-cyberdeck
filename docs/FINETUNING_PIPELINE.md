@@ -1,10 +1,11 @@
 # Prompts, fine-tuning and RKLLM export
 
-Status: experimental. The app still ships the stock Qwen3 models on the deck (`app/ui/config.py`). The fine-tuned
-models described here are trained and tested on the PC and in Colab, and none of them is the deck default yet.
+Status: the v3 fine-tunes are the deck models: Qwen3-1.7B (blend w 0.5) by default and Qwen3-4B (blend w 0.3)
+behind THINK HARDER, picked on 140 held-out repairs ([BLEND_SWEEP_V3.md](BLEND_SWEEP_V3.md)). Scores so far are from
+the PC at Q8; NPU runs on the deck are still to do.
 
-Why fine-tune at all: the stock 4B models do run on the Orange Pi's NPU off battery, but their answers are rigid.
-They follow the prompt's rules so literally that they stop reasoning past the manual page in front of them. The goal
+Why fine-tune at all: the stock 4B models did run on the Orange Pi's NPU off battery, but their answers were rigid.
+They followed the prompt's rules so literally that they stopped reasoning past the manual page in front of them. The goal
 is a deck model that reasons more freely across the evidence (the manual, the baked cards, owner fixes from many
 makes) while still citing a source for every spec, step and part number.
 

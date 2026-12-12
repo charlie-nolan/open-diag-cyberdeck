@@ -37,6 +37,30 @@ pages and their pictures in one small file), plug in a USB OBD cable, and try it
 version of this repo, in **[open-diag-laptop](https://github.com/charlie-nolan/open-diag-laptop)**. Fair warning: it has only been tested on two older cars,
 and lots of cars, newer ones especially, may not work.
 
+## How well it works
+
+Scored on 140 real repairs from 25 makes where the owner confirmed the fix, all locked away before any training.
+Each cell is the owner's fix in the model's top 3 / at #1, with the app's evidence and with the model alone
+(Dec 2026, RTX 3070, Q8):
+
+| Model | With evidence | Model alone | Time per answer | Unsupported numbers in 140 answers |
+|---|---|---|---|---|
+| Qwen4-35B-A3B (PC, thinking) | 101 / 50 | 95 / 42 | 159 s | 18 |
+| **Tuned 4B (v3, w 0.3)** | 98 / 46 | 69 / 32 | 18 s | 3 |
+| **Tuned 1.7B (v3, w 0.5)** | 91 / 42 | 67 / 23 | 9 s | 2 |
+| Stock Qwen3-4B-Instruct-2507 | 91 / 40 | 56 / 18 | 18 s | 273 |
+| Stock Qwen3-1.7B | 71 / 44 | 38 / 21 | 5 s | 38 |
+
+With the databases behind it, the tuned 4B is within a few cases of Qwen4 at a ninth of the time, and the tuned
+1.7B is close behind in half that time. Qwen4's advantage is what it knows without help. Training mostly fixed the stock
+models' habit of inventing specs. Full method, blend sweep, judge and audit results:
+[docs/BLEND_SWEEP_V3.md](docs/BLEND_SWEEP_V3.md). Older rounds: [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md),
+[docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md), [docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md).
+
+![Full 140-case test](docs/benchmarks/v3_full140_1p7b_vs_4b.png)
+
+The tuned models have only been scored on the PC so far; their NPU versions for the deck are being converted.
+
 ## The idea: a master mechanic, not just a manual
 
 A service manual tells you how the factory tests for a code. It doesn't tell you that on this engine it's nearly
@@ -111,13 +135,46 @@ data. The model's job is to reason over that evidence and explain it, not to rem
 
 How a question flows from the car and the databases to the model's answer:
 
-![Question flow](docs/images/3_question_flow.png)
+```mermaid
+flowchart TB
+    CAR(["Car"]) -- "KKL cable: Subaru SSM2<br/>OBDLink EX: OBD-II, GM mode 22" --> READ["READ CAR / TEST DRIVE<br/>codes + every supported live reading"]
+    YOU(["You: symptoms, notes,<br/>question (typed or dictated)"]) --> Q["Question / case"]
+
+    READ --> VIN["Vehicle ID<br/>VIN → vin.db / vPIC<br/>ECU ID → romid.db"]
+    VIN --> PICK["Open kb/&lt;make&gt;.db<br/>scoped to year + model"]
+
+    READ --> NORM["telemetry_ref.normalize<br/>raw bytes → named readings"]
+    NORM --> COND["Work out the condition<br/>(idle / cruise / load...)"]
+    COND --> JUDGE["judge: each reading vs telem_zone<br/>→ in / low / high + source"]
+    PICK --> JUDGE
+    JUDGE --> TSUM["Telemetry block<br/>out-of-range first, with where<br/>the manual points"]
+
+    Q --> RET["Retriever (kb_retriever.py)<br/>FTS5 BM25 + vector search, fused"]
+    PICK --> RET
+    READ -- "DTCs" --> PROC["procedures.py<br/>the code's diagnostic tree,<br/>steps about codes answered in Python"]
+    PICK --> PROC
+
+    PROC --> CTX
+    RET --> CTX["Case context<br/>1 manual diagnostic tree<br/>2 baked card causes<br/>3 best other manual page<br/>4 confirmed community fixes<br/>5 same fault on other makes (/wide)"]
+
+    TSUM --> PROMPT
+    CTX --> PROMPT["Prompt = case summary + live data judged<br/>+ earlier visits + evidence with sources<br/>+ rules: use only this, cite it"]
+    HIST[("records/&lt;VIN&gt;.db<br/>this car's past readings,<br/>visits and chat")] -- "same readings last time" --> PROMPT
+
+    PROMPT --> LLM{{"LLM<br/>deck NPU: fine-tuned Qwen3 1.7B<br/>(4B with THINK HARDER)<br/>or home PC: Qwen4 35B, thinking (llama.cpp)<br/>or Qwen3.6 35B / Qwen3-Next 80B (Ollama)"}}
+    LLM --> ANS["Answer: chat, suspects,<br/>Repair Guide, with citations"]
+    ANS --> PARTS["Parts: names from the repair line →<br/>OEM numbers from labor table → QR codes"]
+    ANS --> HIST
+    READ --> HIST
+
+    Q -. "/fsm /torque /fluids:<br/>no model at all" .-> RAW["Manual text and spec rows<br/>straight from the DB"]
+    PICK -.-> RAW
+```
 
 More diagrams (how the databases are built, what's inside each one, what each Brainstorm mode does and saves, how
 the Suspects and Repair Plan screens turn a case into a job, the older one-shot Final Diagnosis, and how cards are
-baked) are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The pictures in [docs/images](docs/images) were drawn
-from an earlier version of those diagrams (before Qwen4 and the Suspects screen); the Mermaid text in
-ARCHITECTURE.md is the current one.
+baked) are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). GitHub draws them from the Mermaid text, so they stay in
+step with the code.
 
 It has to be built this way for two reasons:
 
@@ -294,7 +351,32 @@ it's the order of authority for specs and procedures, not an order the ranking h
    search vectors that are 4x smaller), and keep what the small device has to read short. Card baking is that idea
    applied: the RTX 3070 spends hours so the deck can answer in a moment.
 
-   ![Card baking](docs/images/6_card_baking.png)
+   ```mermaid
+   flowchart TB
+       subgraph J1["Job 1: extract confirmed fixes (small model, Qwen3.5-9B)"]
+           TH["Reddit + forum threads<br/>for this make"] --> F["Keyword filter, no model<br/>(codes, symptoms, 'fixed', 'turned out'...)"]
+           F --> X{{"Model reads each thread → JSON:<br/>car, codes, fix, part, cause bucket,<br/>confirmed? + a quoted sentence as evidence"}}
+           X --> Q{"Is the quote really<br/>in the thread?"}
+           Q -- "no" --> NOPE["Not counted as confirmed"]
+           Q -- "yes" --> C{"Who confirmed it?"}
+           C -- "original poster says it worked<br/>or another owner with the same problem" --> OK[("Confirmed fixes<br/>(work DB)")]
+           C -- "only suggested / unresolved" --> NOPE
+       end
+
+       subgraph J2["Job 2: bake one card per code (Qwen3.6 35B)"]
+           CODES["Every code with a manual procedure<br/>for this model + years<br/>(or 3+ confirmed forum fixes)"] --> GATHER
+           OK --> COUNT["Count confirmed fixes per cause, in SQL<br/>this car's count if 3+ owners of it confirmed,<br/>else every model of the make"]
+           COUNT --> GATHER["Sources for the code, each with an id<br/>· manual definition + diagnostic procedure (+ its 'refer to' pages)<br/>· cause counts + example threads<br/>· TSBs, recalls, complaints for this car"]
+           GATHER --> W{{"Model writes the card as JSON:<br/>summary, causes in count order,<br/>how to check each, test steps.<br/>Every claim cites a source id"}}
+           W --> V{{"Second pass, per cause and step:<br/>does the cited source really support it?<br/>yes / partly / no"}}
+           V -- "no, or cites nothing real" --> DROP["Dropped, kept in dropped_json<br/>for review (wildcard can see them)"]
+           V -- "yes / partly" --> SCRUB["Python scrub: any torque, capacity or<br/>part number the model wrote is replaced<br/>with 'see manual' / 'see parts list'"]
+           SCRUB --> ADD["Python adds specs and book labor<br/>copied from the manual tables"]
+       end
+
+       ADD --> CARD[("dtc_card in kb/&lt;make&gt;.db<br/>+ keyword index + vectors")]
+       CARD --> USE["Given to the model next to the manual's own tree;<br/>specs on it come from the manual tables"]
+   ```
 
    **Why community data belongs next to the manual at all:** factory service manuals are written around the factory's
    own procedures, warranty repairs and liability, for a car that's been maintained by the book. Most cars aren't,
@@ -340,20 +422,20 @@ nothing rather than guessing. Broken chart steps are shown as the page text with
 ### 5. Models
 | Where | Fast | Deep | Think harder | Search |
 |---|---|---|---|---|
-| Deck (RKLLM on NPU) | Qwen3-1.7B | Qwen3-4B-Instruct-2507 | Qwen3-4B-Thinking-2507 | Qwen3-Embedding-0.6B |
+| Deck (RKLLM on NPU) | Qwen3-1.7B, fine-tuned (v3, w 0.5) | Qwen3-4B, fine-tuned (v3, w 0.3) | the fine-tuned 4B (THINK HARDER) | Qwen3-Embedding-0.6B |
 | Home PC (Ollama, `--home`) | Qwen3.6 35B-A3B | Qwen3-Next 80B-A3B Instruct | Qwen3-Next 80B-A3B Thinking | same |
 | Home PC (llama.cpp) | Qwen4-35B-A3B | Qwen4-35B-A3B, thinking first (low effort) | same | same |
 
 The top-bar MODELS switch picks DECK, PC OLLAMA or PC LLAMA.CPP. Ollama is still the config default, but on my PC
-Home mode now runs Qwen4-35B-A3B through llama.cpp: on 51 owner-confirmed repairs from 15 makes it put the real
-fix in its top three 69% of the time, against 51% for the Qwen3.6 setup, with the same single grader caveats
-([docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md)).
+Home mode runs Qwen4-35B-A3B through llama.cpp, thinking on with the model card's sampling settings and a 12K
+thinking budget.
 
-The deck's own models are stock Qwen3. They run on the NPU off the tool battery, but their answers are rigid: they
-stick so closely to the prompt's rules that they don't reason past the page in front of them. A fine-tuning
-pipeline (`finetune/`, `colab/`) is training a deck model that reasons more freely while keeping the citation
-rules. It's experimental and not the default; [docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md) explains
-it, and [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md) has the first results and why they deserve caution. The v2 results on 140 held-out repairs are in [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md).
+How the deck, tuned and PC models compare is near the top of this page: [How well it works](#how-well-it-works).
+
+The deck models are fine-tuned in four stages (continued pretraining, SFT, DPO, then a weight blend), trained on
+Colab and converted to RKLLM with `colab/cyberdeck_colab_export_rkllm.ipynb`
+([docs/FINETUNING_PIPELINE.md](docs/FINETUNING_PIPELINE.md), [docs/BLEND_SWEEP_V3.md](docs/BLEND_SWEEP_V3.md)). The
+1.7B answers by default and THINK HARDER hands a case to the 4B; both fit in the Orange Pi 5's 16 GB at once.
 
 Home mode falls back to the deck's own models whenever the PC can't be reached. (Speeds quoted anywhere in these docs were measured on an RTX 3070 PC and a 16 GB Orange Pi 5; yours will vary with your hardware.) There's no agent framework:
 each model has a fixed job, and Python does the bookkeeping.
@@ -414,9 +496,9 @@ covers this). For this job, that's a fair price for a real NPU and 16 GB.
 - **One database per make.** The deck only has to hold the makes it will actually see, and each make can be
   rebuilt on its own without touching the others. Adding a make is one command (`tools/make_full.sh <make>`), not a
   project. The builds are resumable, and a lock makes sure only one GPU job runs at a time.
-- **Models and databases are modular.** The car knowledge lives in the databases, not in model weights, and the app
-  runs stock models by default. (The optional fine-tuning in `finetune/` changes how the deck model reasons and
-  answers; the facts still come from the databases.) So you can swap any model for a bigger, smaller or newer one
+- **Models and databases are modular.** The car knowledge lives in the databases, not in model weights. The
+  fine-tuning in `finetune/` teaches the deck models how to reason over that evidence and cite it; the facts still
+  come from the databases. So you can swap any model for a bigger, smaller or newer one
   to suit your hardware, and drop in better ones as they come out. On the PC that means changing a model name in
   `app/config.json` (`home_fast`, `home_deep`, `home_think`, any Ollama model). On the deck it means converting the
   new model to RKLLM format (`tools/export_qwen3_rkllm.py`, a one-time conversion, not training) and pointing
@@ -554,9 +636,10 @@ For everything else, see the [build guide](docs/BUILD_GUIDE.md).
 ## Status
 
 Working: car ID, OBD-II reads through the EX on real cars (a 2003 Tahoe on J1850 VPW), SSM2 live data over KKL on a
-2002 Forester, the two-way (actuator) tests on that Forester in test mode, the Home app on the PC and the deck, Home
-mode (Ollama or llama.cpp), the deck's 4B models on the NPU running off the tool battery (they work, but their
-answers are rigid, which is what the fine-tuning is for), and builders for 50+ makes.
+2002 Forester, the Home app on the PC and the deck, Home mode (Ollama or llama.cpp), the models on the NPU running
+off the tool battery, the fine-tuned 1.7B and 4B deck models (scored on 140 held-out repairs, see
+[How well it works](#how-well-it-works)), and builders for 50+ makes. The two-way (actuator) tests also work on the
+Forester in test mode, but they aren't a focus.
 
 Not yet proven: SSM2 through the EX, a long field session on the tool battery, and the new Suspects and Repair Plan
 screens on real cars. Real-world use so far is two cars, my 2002 Forester and a friend's 2003 Tahoe. The benchmarks
