@@ -133,6 +133,8 @@ class Session:
             keys.insert(3, ("mode06", "Mode 06 on-board tests that failed"))
         if self.get("past_readings"):
             keys.insert(3, ("past_readings", "Same readings at this car's earlier visits (deck's records)"))
+        if not CFG.get("use_earlier_visits", True):
+            exclude = tuple(exclude) + ("earlier_visits", "past_readings")
         keys = [(k, label) for k, label in keys if k not in exclude]
         out = "\n".join(f"{label}: {(live_data.for_prompt(self.get(k)) if k == 'telemetry' else self.get(k)) or '(none)'}"
                         for k, label in keys)
@@ -156,6 +158,9 @@ class Session:
         cap = int(CASE_MAX_CHARS * ctx_factor())
         tail = []
         notes = self.get("chat_notes")
+        loaded = self.get("notes_loaded")
+        if loaded and not CFG.get("use_earlier_visits", True) and (notes or "").startswith(loaded):
+            notes = notes[len(loaded):].strip()
         if drive:
             d_budget = int(min(2800, cap * 0.34))
             d_head = "\nTEST DRIVE LOG (a series of readings taken while driving, not one snapshot):\n"

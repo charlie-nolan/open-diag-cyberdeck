@@ -241,6 +241,7 @@ class RecordsScreen:
         self._clear_case()
         for k in self.CASE_KEYS:
             self.session.set(k, case.get(k, ""))
+        self.session.set("notes_loaded", case.get("chat_notes", ""))
         self.session.set("visit_id", str(vid))
         self._load_case()
         self.chat_started = False
@@ -443,7 +444,7 @@ class RecordsScreen:
                  "suspect", "history", "intake_note", "intake_summary", "final_verdict", "saved_debate",
                  "saved_wildcard", "wide_evidence", "drive_log", "drive_log_short", "chart_reads", "chat_notes", "drive_id",
                  "maint_selected", "maint_status", "wide_key", "suspects_json", "suspect_results", "repair_plan",
-                 "office_packet", "office_text", "suspects_first")
+                 "office_packet", "office_text", "suspects_first", "notes_loaded")
     CAR_KEYS = ("vehicle", "vehicle_info", "earlier_visits")
 
     def _clear_case(self):
@@ -454,6 +455,7 @@ class RecordsScreen:
             self.session.set("prev_case", json.dumps(dict(old, visit_id=self.session.get("visit_id"), **car)))
         for k in self.CASE_KEYS:
             self.session.set(k, "")
+        self.session.set("notes_loaded", "")
         self.session.set("visit_id", "")
 
     def act_load_last(self):
@@ -482,6 +484,7 @@ class RecordsScreen:
         self._clear_case()
         for k in self.CASE_KEYS:
             self.session.set(k, old.get(k, ""))
+        self.session.set("notes_loaded", old.get("chat_notes", ""))
         for k, v in car.items():
             self.session.set(k, v)
         self.session.set("visit_id", old.get("visit_id", ""))

@@ -6,7 +6,7 @@ import shlex
 import theme as T
 from PyQt6.QtCore import QProcess
 from PyQt6.QtWidgets import (
-    QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea,
+    QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea,
     QTextEdit, QVBoxLayout, QWidget)
 from retrieval import Retriever as LegacyRetriever
 from ui_fit import ReflowRow
@@ -142,7 +142,13 @@ class IntakeScreen:
         self.b_visits.setToolTip("Earlier cases saved for this VIN")
         self.b_visits.setEnabled(False)
         self.b_visits.clicked.connect(self.act_past_visits)
-        for b in (b_save, b_new, b_last, self.b_visits):
+        self.chk_earlier = QCheckBox("USE EARLIER VISITS")
+        self.chk_earlier.setToolTip("Ticked: the models also see this car's earlier visits (codes, verdicts, readings), "
+                                    "and a reopened visit's old chat notes. Unticked: the models get only what is "
+                                    "new in this visit (nothing is deleted). Remembered.")
+        self.chk_earlier.setChecked(bool(CFG.get("use_earlier_visits", True)))
+        self.chk_earlier.toggled.connect(self._set_use_earlier)
+        for b in (b_save, b_new, b_last, self.b_visits, self.chk_earlier):
             btns.add(b)
         lay.addWidget(btns)
 
@@ -157,6 +163,13 @@ class IntakeScreen:
         self._clear_case()
         self._load_case()
         self._say(self.txt_intake, "[*] New case. LOAD LAST CASE brings back the previous one.", T.MUTED)
+
+    def _set_use_earlier(self, on):
+        CFG["use_earlier_visits"] = bool(on)
+        save_config_key("use_earlier_visits", bool(on))
+        self._say(self.txt_intake, "[*] Earlier visits " + ("are used again." if on else
+                  "left out: the models see only this visit's new information (old notes stay saved)."),
+                  T.MUTED)
 
     def _fill_years(self, cmb):
         keep = cmb.currentText()
