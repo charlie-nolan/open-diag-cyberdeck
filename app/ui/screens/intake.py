@@ -6,10 +6,11 @@ import shlex
 import theme as T
 from PyQt6.QtCore import QProcess
 from PyQt6.QtWidgets import (
-    QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea,
+    QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea,
     QTextEdit, QVBoxLayout, QWidget)
 from retrieval import Retriever as LegacyRetriever
 from ui_fit import ReflowRow
+import vehicle_id
 from vehicle_id import MAKES, car_from_rom, decode_vin, make_from_ssm
 from ui.config import CFG, save_config_key
 from ui.context import MODELS, NullRetriever, TRANS, case_make, ecu_vins, make_retriever, remember_ecu_vin, use_make
@@ -142,7 +143,20 @@ class IntakeScreen:
         self.b_visits.setToolTip("Earlier cases saved for this VIN")
         self.b_visits.setEnabled(False)
         self.b_visits.clicked.connect(self.act_past_visits)
-        for b in (b_save, b_new, b_last, self.b_visits):
+        self.chk_earlier = QCheckBox("USE EARLIER VISITS")
+        self.chk_earlier.setToolTip("Ticked: the models also see this car's earlier visits (codes, verdicts, readings), "
+                                    "and a reopened visit's old chat notes. Unticked: the models get only what is "
+                                    "new in this visit (nothing is deleted). Remembered.")
+        self.chk_earlier.setChecked(bool(CFG.get("use_earlier_visits", True)))
+        self.chk_earlier.toggled.connect(self._set_use_earlier)
+        self.chk_test = QCheckBox("TEST RUN (don't save)")
+        self.chk_test.setToolTip("Ticked: this run saves nothing to the car's history (no visit, no car record, no "
+                                 "drive file), so tests on a car don't pile up in its past visits. Off again at the "
+                                 "next launch.")
+        self.chk_test.toggled.connect(lambda on: self._say(
+            self.txt_intake, "[*] TEST RUN: nothing from this run is saved to the car's history." if on else
+            "[*] Saving to the car's history again.", T.AMBER if on else T.MUTED))
+        for b in (b_save, b_new, b_last, self.b_visits, self.chk_earlier, self.chk_test):
             btns.add(b)
         lay.addWidget(btns)
 
@@ -157,6 +171,13 @@ class IntakeScreen:
         self._clear_case()
         self._load_case()
         self._say(self.txt_intake, "[*] New case. LOAD LAST CASE brings back the previous one.", T.MUTED)
+
+    def _set_use_earlier(self, on):
+        CFG["use_earlier_visits"] = bool(on)
+        save_config_key("use_earlier_visits", bool(on))
+        self._say(self.txt_intake, "[*] Earlier visits " + ("are used again." if on else
+                  "left out: the models see only this visit's new information (old notes stay saved)."),
+                  T.MUTED)
 
     def _fill_years(self, cmb):
         keep = cmb.currentText()
@@ -273,6 +294,33 @@ class IntakeScreen:
             self._fill_years(self.cmb_p_year)
             self._fill_p_models(self.cmb_p_year.currentText())
         self._show_kb()
+
+    def _vin_mismatch(self, v):
+        """The VIN box against the car picked by hand: a VIN that decodes to another make or year is cleared (with a
+        note), so the case isn't filed under that VIN (a Legacy and a Corolla ended up under a Forester's VIN
+        after the make was changed with the old VIN still in the box). Returns the VIN to keep."""
+        vin = (v.get("vin") or "").upper()
+        if not re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", vin) or not v.get("make"):
+            return vin
+        probe = (vin, v.get("make"), v.get("year"))
+        if probe == getattr(self, "_vin_checked", None):
+            return vin
+        self._vin_checked = probe
+        try:
+            d = decode_vin(vin, CFG.get("vin_db"), nhtsa_cache_path())
+        except Exception:
+            return vin
+        mk, yr = d.get("make") or "", str(d.get("year") or "")
+        same_make = not mk or vehicle_id.slug(mk) == vehicle_id.slug(v["make"]) or \
+            os.path.basename(vehicle_id.kb_path_for(mk, CFG["kb_dir"])[0]) == \
+            os.path.basename(vehicle_id.kb_path_for(v["make"], CFG["kb_dir"])[0])
+        if same_make and (not yr or not v.get("year") or yr == str(v["year"])):
+            return vin
+        self.in_vin.clear()
+        self._say(self.txt_intake, f"[VIN] {vin} decodes to a {' '.join(x for x in (yr, mk) if x)}, but the car picked is "
+                  f"{' '.join(x for x in (str(v.get('year') or ''), v.get('make')) if x)}: VIN cleared so this case isn't "
+                  "filed under that car. Type it again if it really is this car.", T.AMBER)
+        return ""
 
     def _apply_vin(self, text):
         """Typed or read VIN -> make (loads its DB), year, and model where the VIN says it plainly."""

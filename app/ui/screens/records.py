@@ -8,7 +8,7 @@ import re
 import sanity_check
 import theme as T
 import time
-from PyQt6.QtWidgets import QFileDialog, QInputDialog
+from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 from ui.config import CFG
 from ui.context import make_retriever, remember_ecu_vin
 from ui.workers import CaseContextWorker, DriveWorker, OBDWorker
@@ -21,8 +21,25 @@ class RecordsScreen:
              "model": self.cmb_model.currentText(), "vin": self.in_vin.text().strip().upper(),
              "trans": self.cmb_trans.currentText(), "miles": self.in_miles.text().strip(),
              "engine": self.lbl_engine.text().replace("Engine: ", ""), "customer": self.in_customer.text().strip()}
-        self.session.set("vehicle_info", json.dumps(v))
+        v["vin"] = self._vin_mismatch(v)
         key = self._file_key(v)
+        prev = self.session.get("case_car")
+        if prev and key and prev != key and self._case_has_content() and not getattr(self, "_car_switching", False) \
+                and self._ask_new_case(v):
+            self._car_switching = True
+            try:
+                self._clear_case()
+                self.session.set("vehicle_info", json.dumps(v))
+                self._load_case()
+                self.txt_intake.clear()
+                self._say(self.txt_intake, "[*] New car: clean case. LOAD LAST CASE brings back the previous car's case.",
+                          T.MUTED)
+                return self._store_case(keep_results=keep_results)
+            finally:
+                self._car_switching = False
+        if key:
+            self.session.set("case_car", key)
+        self.session.set("vehicle_info", json.dumps(v))
         if key.startswith("NOVIN|") and key != getattr(self, "shown_key", ""):
             self.shown_key = key
             self._show_past_visits(key)
@@ -107,8 +124,39 @@ class RecordsScreen:
         self.session.set("wide_evidence", "")
         self._wide_start(auto=True)
 
+    CASE_CONTENT = ("dtcs", "telemetry", "symptoms", "ruled_out", "suspect", "history", "intake_note", "chat_notes",
+                    "final_verdict", "saved_debate", "saved_wildcard", "suspects_json", "suspect_results", "drive_log")
+
+    def _case_has_content(self):
+        return any((self.session.get(k) or "").strip() for k in self.CASE_CONTENT)
+
+    def _ask_new_case(self, v):
+        """True = start a clean case for the new car (the default, and Enter picks it)."""
+        desc = " ".join(x for x in (v.get("year"), v.get("make"), v.get("model")) if x) or v.get("vin") or "another car"
+        box = QMessageBox(QMessageBox.Icon.Question, "New car",
+                          f"The car changed to {desc}.\n\nStart a clean case for it? (Yes keeps the current case for LOAD "
+                          "LAST CASE. No moves the current codes and notes to this car.)",
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        box.setDefaultButton(QMessageBox.StandardButton.Yes)
+        return box.exec() != QMessageBox.StandardButton.No
+
+    @staticmethod
+    def _vref(visit_id):
+        """A visit's name in the per-car record files: the app's own visit number with the app in front ("home:13",
+        "next:13"). The Home app and app_next number visits separately, and plain numbers made one app's visit 13
+        overwrite the other's in the same car file."""
+        if not visit_id:
+            return ""
+        return f"{CFG.get('records_tag', 'home')}:{visit_id}"
+
+    def _test_run(self):
+        chk = getattr(self, "chk_test", None)
+        return chk is not None and chk.isChecked()
+
     def _file_visit(self):
-        """File the open case under its car's VIN (one row per case, updated as it changes)."""
+        """File the open case under its car's VIN (one row per case, updated as it changes). Not on a TEST RUN."""
+        if self._test_run():
+            return
         try:
             v = json.loads(self.session.get("vehicle_info") or "{}")
         except ValueError:
@@ -123,7 +171,7 @@ class RecordsScreen:
             try:
                 rec = car_records.CarRecords(vin)
                 rec.update_car(v)
-                rec.save_visit(vid, self.session.get("vehicle"), case, v.get("miles", ""))
+                rec.save_visit(self._vref(vid), self.session.get("vehicle"), case, v.get("miles", ""))
             except Exception as e:
                 self._records_warn(e)
             self._flush_records()
@@ -138,9 +186,9 @@ class RecordsScreen:
             self._say(self.txt_intake, f"[!] Car record file not written (kept to try again): {e}", T.AMBER)
 
     def _record(self, kind, **kw):
-        if not CFG.get("car_records", True):
+        if not CFG.get("car_records", True) or self._test_run():
             return
-        item = {"kind": kind, "t": time.time(), "visit_ref": self.session.get("visit_id"), **kw}
+        item = {"kind": kind, "t": time.time(), "visit_ref": self._vref(self.session.get("visit_id")), **kw}
         try:
             pend = json.loads(self.session.get("records_pending") or "[]")
         except ValueError:
@@ -159,7 +207,7 @@ class RecordsScreen:
         if not key or not pend:
             return
         try:
-            rec, car, vid = car_records.CarRecords(key), self._rec_car(v), self.session.get("visit_id")
+            rec, car, vid = car_records.CarRecords(key), self._rec_car(v), self._vref(self.session.get("visit_id"))
             for x in pend:
                 if x["kind"] == "chat":
                     rec.add_chat(x["t"], x.get("sender", ""), x.get("message", ""), x.get("visit_ref") or vid)
@@ -177,7 +225,7 @@ class RecordsScreen:
         if key and live and CFG.get("car_records", True):
             try:
                 text = car_records.CarRecords(key).compare_text(live, self.session.get("telemetry_source"),
-                                                                self._rec_car(v), self.session.get("visit_id"))
+                                                                self._rec_car(v), self._vref(self.session.get("visit_id")))
             except Exception as e:
                 self._records_warn(e)
         self.session.set("past_readings", text)
@@ -241,6 +289,7 @@ class RecordsScreen:
         self._clear_case()
         for k in self.CASE_KEYS:
             self.session.set(k, case.get(k, ""))
+        self.session.set("notes_loaded", case.get("chat_notes", ""))
         self.session.set("visit_id", str(vid))
         self._load_case()
         self.chat_started = False
@@ -326,6 +375,8 @@ class RecordsScreen:
             self._say(self.txt_intake, f"[car] {n}", T.AMBER)
 
     def _drive_file_start(self, drive_id):
+        if self._test_run():
+            return ""
         car = " ".join(x for x in (self.cmb_year.currentText(), self.cmb_make.currentText(),
                                    self.cmb_model.currentText()) if x)
         try:
@@ -443,7 +494,7 @@ class RecordsScreen:
                  "suspect", "history", "intake_note", "intake_summary", "final_verdict", "saved_debate",
                  "saved_wildcard", "wide_evidence", "drive_log", "drive_log_short", "chart_reads", "chat_notes", "drive_id",
                  "maint_selected", "maint_status", "wide_key", "suspects_json", "suspect_results", "repair_plan",
-                 "office_packet", "office_text", "suspects_first")
+                 "office_packet", "office_text", "suspects_first", "notes_loaded")
     CAR_KEYS = ("vehicle", "vehicle_info", "earlier_visits")
 
     def _clear_case(self):
@@ -454,6 +505,8 @@ class RecordsScreen:
             self.session.set("prev_case", json.dumps(dict(old, visit_id=self.session.get("visit_id"), **car)))
         for k in self.CASE_KEYS:
             self.session.set(k, "")
+        self.session.set("notes_loaded", "")
+        self.session.set("case_car", "")
         self.session.set("visit_id", "")
 
     def act_load_last(self):
@@ -482,6 +535,7 @@ class RecordsScreen:
         self._clear_case()
         for k in self.CASE_KEYS:
             self.session.set(k, old.get(k, ""))
+        self.session.set("notes_loaded", old.get("chat_notes", ""))
         for k, v in car.items():
             self.session.set(k, v)
         self.session.set("visit_id", old.get("visit_id", ""))
