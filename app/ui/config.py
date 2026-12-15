@@ -29,6 +29,7 @@ DEFAULT_CONFIG = {
     "ollama_think": "qwen3:4b-thinking-2507-q4_K_M",
     "max_context_len": 4096,
     "deck_answer_cap": 2000,
+    "use_earlier_visits": True,
     "home": False,
     "home_url": os.environ.get("CYBERDECK_HOME_URL", "http://127.0.0.1:11434"),
     "home_fast": "qwen3.6:35b-a3b-q4_K_M",

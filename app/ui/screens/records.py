@@ -241,6 +241,7 @@ class RecordsScreen:
         self._clear_case()
         for k in self.CASE_KEYS:
             self.session.set(k, case.get(k, ""))
+        self.session.set("notes_loaded", case.get("chat_notes", ""))
         self.session.set("visit_id", str(vid))
         self._load_case()
         self.chat_started = False
@@ -454,6 +455,7 @@ class RecordsScreen:
             self.session.set("prev_case", json.dumps(dict(old, visit_id=self.session.get("visit_id"), **car)))
         for k in self.CASE_KEYS:
             self.session.set(k, "")
+        self.session.set("notes_loaded", "")
         self.session.set("visit_id", "")
 
     def act_load_last(self):
@@ -482,6 +484,7 @@ class RecordsScreen:
         self._clear_case()
         for k in self.CASE_KEYS:
             self.session.set(k, old.get(k, ""))
+        self.session.set("notes_loaded", old.get("chat_notes", ""))
         for k, v in car.items():
             self.session.set(k, v)
         self.session.set("visit_id", old.get("visit_id", ""))
