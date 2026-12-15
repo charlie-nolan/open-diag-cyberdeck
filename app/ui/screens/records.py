@@ -444,7 +444,7 @@ class RecordsScreen:
                  "suspect", "history", "intake_note", "intake_summary", "final_verdict", "saved_debate",
                  "saved_wildcard", "wide_evidence", "drive_log", "drive_log_short", "chart_reads", "chat_notes", "drive_id",
                  "maint_selected", "maint_status", "wide_key", "suspects_json", "suspect_results", "repair_plan",
-                 "office_packet", "office_text", "suspects_first")
+                 "office_packet", "office_text", "suspects_first", "notes_loaded")
     CAR_KEYS = ("vehicle", "vehicle_info", "earlier_visits")
 
     def _clear_case(self):
