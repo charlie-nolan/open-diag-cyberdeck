@@ -8,7 +8,7 @@ import re
 import sanity_check
 import theme as T
 import time
-from PyQt6.QtWidgets import QFileDialog, QInputDialog
+from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 from ui.config import CFG
 from ui.context import make_retriever, remember_ecu_vin
 from ui.workers import CaseContextWorker, DriveWorker, OBDWorker
@@ -21,8 +21,24 @@ class RecordsScreen:
              "model": self.cmb_model.currentText(), "vin": self.in_vin.text().strip().upper(),
              "trans": self.cmb_trans.currentText(), "miles": self.in_miles.text().strip(),
              "engine": self.lbl_engine.text().replace("Engine: ", ""), "customer": self.in_customer.text().strip()}
-        self.session.set("vehicle_info", json.dumps(v))
         key = self._file_key(v)
+        prev = self.session.get("case_car")
+        if prev and key and prev != key and self._case_has_content() and not getattr(self, "_car_switching", False) \
+                and self._ask_new_case(v):
+            self._car_switching = True
+            try:
+                self._clear_case()
+                self.session.set("vehicle_info", json.dumps(v))
+                self._load_case()
+                self.txt_intake.clear()
+                self._say(self.txt_intake, "[*] New car: clean case. LOAD LAST CASE brings back the previous car's case.",
+                          T.MUTED)
+                return self._store_case(keep_results=keep_results)
+            finally:
+                self._car_switching = False
+        if key:
+            self.session.set("case_car", key)
+        self.session.set("vehicle_info", json.dumps(v))
         if key.startswith("NOVIN|") and key != getattr(self, "shown_key", ""):
             self.shown_key = key
             self._show_past_visits(key)
@@ -107,8 +123,30 @@ class RecordsScreen:
         self.session.set("wide_evidence", "")
         self._wide_start(auto=True)
 
+    CASE_CONTENT = ("dtcs", "telemetry", "symptoms", "ruled_out", "suspect", "history", "intake_note", "chat_notes",
+                    "final_verdict", "saved_debate", "saved_wildcard", "suspects_json", "suspect_results", "drive_log")
+
+    def _case_has_content(self):
+        return any((self.session.get(k) or "").strip() for k in self.CASE_CONTENT)
+
+    def _ask_new_case(self, v):
+        """True = start a clean case for the new car (the default, and Enter picks it)."""
+        desc = " ".join(x for x in (v.get("year"), v.get("make"), v.get("model")) if x) or v.get("vin") or "another car"
+        box = QMessageBox(QMessageBox.Icon.Question, "New car",
+                          f"The car changed to {desc}.\n\nStart a clean case for it? (Yes keeps the current case for LOAD "
+                          "LAST CASE. No moves the current codes and notes to this car.)",
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        box.setDefaultButton(QMessageBox.StandardButton.Yes)
+        return box.exec() != QMessageBox.StandardButton.No
+
+    def _test_run(self):
+        chk = getattr(self, "chk_test", None)
+        return chk is not None and chk.isChecked()
+
     def _file_visit(self):
-        """File the open case under its car's VIN (one row per case, updated as it changes)."""
+        """File the open case under its car's VIN (one row per case, updated as it changes). Not on a TEST RUN."""
+        if self._test_run():
+            return
         try:
             v = json.loads(self.session.get("vehicle_info") or "{}")
         except ValueError:
@@ -138,7 +176,7 @@ class RecordsScreen:
             self._say(self.txt_intake, f"[!] Car record file not written (kept to try again): {e}", T.AMBER)
 
     def _record(self, kind, **kw):
-        if not CFG.get("car_records", True):
+        if not CFG.get("car_records", True) or self._test_run():
             return
         item = {"kind": kind, "t": time.time(), "visit_ref": self.session.get("visit_id"), **kw}
         try:
@@ -327,6 +365,8 @@ class RecordsScreen:
             self._say(self.txt_intake, f"[car] {n}", T.AMBER)
 
     def _drive_file_start(self, drive_id):
+        if self._test_run():
+            return ""
         car = " ".join(x for x in (self.cmb_year.currentText(), self.cmb_make.currentText(),
                                    self.cmb_model.currentText()) if x)
         try:
@@ -456,6 +496,7 @@ class RecordsScreen:
         for k in self.CASE_KEYS:
             self.session.set(k, "")
         self.session.set("notes_loaded", "")
+        self.session.set("case_car", "")
         self.session.set("visit_id", "")
 
     def act_load_last(self):

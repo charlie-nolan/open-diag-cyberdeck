@@ -148,7 +148,14 @@ class IntakeScreen:
                                     "new in this visit (nothing is deleted). Remembered.")
         self.chk_earlier.setChecked(bool(CFG.get("use_earlier_visits", True)))
         self.chk_earlier.toggled.connect(self._set_use_earlier)
-        for b in (b_save, b_new, b_last, self.b_visits, self.chk_earlier):
+        self.chk_test = QCheckBox("TEST RUN (don't save)")
+        self.chk_test.setToolTip("Ticked: this run saves nothing to the car's history (no visit, no car record, no "
+                                 "drive file), so tests on a car don't pile up in its past visits. Off again at the "
+                                 "next launch.")
+        self.chk_test.toggled.connect(lambda on: self._say(
+            self.txt_intake, "[*] TEST RUN: nothing from this run is saved to the car's history." if on else
+            "[*] Saving to the car's history again.", T.AMBER if on else T.MUTED))
+        for b in (b_save, b_new, b_last, self.b_visits, self.chk_earlier, self.chk_test):
             btns.add(b)
         lay.addWidget(btns)
 
