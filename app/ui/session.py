@@ -123,8 +123,8 @@ class Session:
         drive = self.get(DRIVE_KEY["key"]()) or self.get("drive_log")
         live_label = "Live data (last reading of the test drive below)" if drive else "Live data"
         keys = [("vehicle", "Vehicle"), ("dtcs", "DTCs"), ("telemetry", live_label), ("symptoms", "Symptoms"),
-                ("ruled_out", "Verified good / ruled out"), ("suspect", "Suspect / known defects"),
-                ("history", "History"), ("earlier_visits", "Earlier visits to this car (deck's records)"),
+                ("ruled_out", "Verified good / ruled out"), ("suspect", "Suspect / known defects (the mechanic's words: a suspicion is not a confirmed fault until a test shows it)"),
+                ("history", "History"), ("earlier_visits", "Earlier visits to this car (deck's records; their verdicts were model opinions then, not confirmed by a test)"),
                 ("intake_summary", "Intake note summary"),
                 ("maint_selected", "Maintenance the customer approved for this visit")]
         if not self.get("intake_summary"):
@@ -163,8 +163,9 @@ class Session:
                 tail.append(d_head + drive[:d_budget - len(d_head)])
         if notes:
             n_budget = int(min(3500, cap * 0.28))
-            n_head = ("\nTHE MECHANIC'S OWN NOTES FROM CHAT (their words, newest last; anything they say they "
-                      "replaced, checked or tested counts as verified unless the case shows otherwise):\n")
+            n_head = ("\nTHE MECHANIC'S OWN NOTES FROM CHAT (their words, newest last; parts they say they replaced, checked "
+                      "or tested count as done unless the case shows otherwise; their questions and guesses are not "
+                      "findings):\n")
             if n_budget > len(n_head) + 60:
                 tail.append(n_head + notes[-(n_budget - len(n_head)):])
         tail_str = "".join(tail)

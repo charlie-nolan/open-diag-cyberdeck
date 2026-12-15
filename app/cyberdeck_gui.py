@@ -90,7 +90,7 @@ from ui.screens.parts import RepairPartsScreen
 from ui.screens.two_way import TwoWayTestsScreen
 import faithfulness
 import ui.context
-from ui.context import ctx_factor
+from ui.context import ctx_factor, fit_prompt
 
 
 class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, MaintenanceScreen, SuspectsScreen, RepairPlanScreen, VerdictScreen, RepairPartsScreen, TwoWayTestsScreen, QMainWindow):
@@ -454,6 +454,8 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
              check=True, check_against=None):
         """Stream one model answer into out, optionally running the source check against the manual pages."""
         sys_prompt = FAST_SYSTEM if role == "fast" else DEEP_SYSTEM
+        if not self.on_pc():
+            prompt = fit_prompt(prompt, int((CFG["max_context_len"] - 600) * 2.3) - len(sys_prompt))
         room = self.answer_room(prompt, sys_prompt)
         max_new_tokens = min(max_new_tokens, room) if max_new_tokens else room
         self.worker = GenWorker(self.mgr, role, prompt, keep_history, max_new_tokens, temperature)

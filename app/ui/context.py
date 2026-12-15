@@ -440,6 +440,52 @@ def cited_pages(ctx, plan):
     return "\n\n".join(keep) or "(none cited)"
 
 
+DATA_HEADS = ("FSM & KNOWLEDGE DATA:\n", "MANUAL, CARDS AND OWNER THREADS:\n", "FSM DATA (pages used in pass 1):\n")
+AFTER_DATA = ("\n\nCONVERSATION SO FAR:", "\n\nMechanic:", "\n\nTHE MECHANIC'S QUESTION", "\n\nQUESTION:",
+              "\n\nREJECTED", "\n\nDRAFT PLAN", "\n\nPASS 1", "\n\nOPINIONS", "\n\nTASK", "\n\nWRITE")
+
+
+def fit_prompt(prompt, room):
+    """The prompt cut to room chars by dropping whole manual blocks from the end of its data section first, then
+    the middle of the case, so the question, the conversation and the instructions always arrive. The deck's model
+    otherwise trimmed the middle itself, which on chat removed the manual pages and the conversation."""
+    if room <= 0 or len(prompt) <= room:
+        return prompt
+    for head in DATA_HEADS:
+        start = prompt.find(head)
+        if start < 0:
+            continue
+        s = start + len(head)
+        ends = [prompt.find(m, s) for m in AFTER_DATA]
+        e = min([x for x in ends if x >= 0] or [len(prompt)])
+        data, over = prompt[s:e], len(prompt) - room
+        keep = max(0, len(data) - over)
+        blocks, kept, used = data.split("\n\n"), [], 0
+        for b in blocks:
+            if used + len(b) + 2 > keep:
+                if not kept and keep > 200:
+                    kept.append(_fit(b, keep))
+                break
+            kept.append(b)
+            used += len(b) + 2
+        left = len(blocks) - len(kept)
+        new = "\n\n".join(kept) + (f"\n[{left} more manual block(s) left out: the deck's context is full]" if left else "")
+        prompt = prompt[:s] + (new if kept else "(left out: the deck's context is full)") + prompt[e:]
+        break
+    if len(prompt) > room:
+        cs = prompt.find("CASE:\n")
+        if cs >= 0:
+            ce = prompt.find("\n\n", cs + 6 + 400)
+            over = len(prompt) - room
+            if ce > cs and ce - cs - 6 > over + 400:
+                cut_from = ce - over - 40
+                prompt = prompt[:cut_from] + "\n[... part of the case left out: context full ...]" + prompt[ce:]
+    if len(prompt) > room:
+        head = room * 2 // 5
+        prompt = prompt[:head] + "\n...\n" + prompt[-(room - head - 5):]
+    return prompt
+
+
 def _fit(text, room):
     """text cut to room chars at a line end (else a word end, marked '…'), never mid-word."""
     if len(text) <= room:

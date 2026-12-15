@@ -11,7 +11,7 @@ import time
 import urllib.error
 from PyQt6.QtCore import QThread, pyqtSignal
 from vehicle_id import decode_vin, nhtsa_decode
-from ui.config import CFG, save_config_key
+from ui.config import CFG, ROOT, save_config_key
 from ui.context import case_context
 
 
@@ -27,6 +27,23 @@ class PreloadWorker(QThread):
             self.mgr.get("fast")
         except Exception as e:
             print(f"fast model preload: {e}")
+
+
+def _log_speed(role, name, prompt_chars, t0, first, pieces):
+    """One line per answer in logs/model_speed.log and on the console: which model file answered, the wait before the
+    first token (prompt reading) and the streaming rate, so a slow deck answer can be told apart from a slow model."""
+    end = time.time()
+    wait = (first or end) - t0
+    rate = (pieces - 1) / (end - first) if first and end > first and pieces > 1 else 0.0
+    line = (f"{time.strftime('%Y-%m-%d %H:%M:%S')} {role} {name}: prompt {prompt_chars} chars, first token after "
+            f"{wait:.1f} s, {pieces} pieces in {end - (first or end):.1f} s = {rate:.1f}/s")
+    print("speed:", line)
+    try:
+        os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+        with open(os.path.join(ROOT, "logs", "model_speed.log"), "a") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
 
 
 class GenWorker(QThread):
@@ -47,8 +64,17 @@ class GenWorker(QThread):
                 self.status.emit(f"loading {self.mgr.label(self.role)}...")
             model = self.mgr.get(self.role)
             self.status.emit(f"{self.mgr.label(self.role)} generating...")
-            text = model.generate(self.prompt, self.token.emit, keep_history=self.keep_history,
+            t0, first, n = time.time(), [None], [0]
+
+            def tok(t):
+                if first[0] is None:
+                    first[0] = time.time()
+                n[0] += 1
+                self.token.emit(t)
+            text = model.generate(self.prompt, tok, keep_history=self.keep_history,
                                   max_new_tokens=self.max_new_tokens, temperature=self.temperature)
+            _log_speed(self.role, getattr(model, "name", "") or self.mgr.label(self.role), len(self.prompt), t0,
+                       first[0], n[0])
         except Exception as e:
             if getattr(self, "_aborted", False) or getattr(model, "_aborted", False):
                 text = "\n[stopped]"
