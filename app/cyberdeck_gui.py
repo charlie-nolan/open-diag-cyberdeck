@@ -521,8 +521,7 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
                 return
         self._stop_voice()
         self.act_stop()
-        if self.worker is not None:
-            self.worker.wait(5000)
+        stuck = self.worker is not None and not self.worker.wait(8000)
         if getattr(self, "chart_worker", None) is not None:
             self.chart_worker.stop_flag.set()
             self.chart_worker.wait(10000)
@@ -537,6 +536,10 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
                   + getattr(self, "idea_workers", [])):
             if w is not None:
                 w.wait(10000)
+        if stuck:
+            print("close: an answer was still running after STOP; exiting without unloading the models")
+            sys.stdout.flush()
+            os._exit(0)
         self.mgr.release_all()
         super().closeEvent(e)
 
