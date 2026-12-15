@@ -21,6 +21,7 @@ class RecordsScreen:
              "model": self.cmb_model.currentText(), "vin": self.in_vin.text().strip().upper(),
              "trans": self.cmb_trans.currentText(), "miles": self.in_miles.text().strip(),
              "engine": self.lbl_engine.text().replace("Engine: ", ""), "customer": self.in_customer.text().strip()}
+        v["vin"] = self._vin_mismatch(v)
         key = self._file_key(v)
         prev = self.session.get("case_car")
         if prev and key and prev != key and self._case_has_content() and not getattr(self, "_car_switching", False) \
@@ -139,6 +140,15 @@ class RecordsScreen:
         box.setDefaultButton(QMessageBox.StandardButton.Yes)
         return box.exec() != QMessageBox.StandardButton.No
 
+    @staticmethod
+    def _vref(visit_id):
+        """A visit's name in the per-car record files: the app's own visit number with the app in front ("home:13",
+        "next:13"). The Home app and app_next number visits separately, and plain numbers made one app's visit 13
+        overwrite the other's in the same car file."""
+        if not visit_id:
+            return ""
+        return f"{CFG.get('records_tag', 'home')}:{visit_id}"
+
     def _test_run(self):
         chk = getattr(self, "chk_test", None)
         return chk is not None and chk.isChecked()
@@ -161,7 +171,7 @@ class RecordsScreen:
             try:
                 rec = car_records.CarRecords(vin)
                 rec.update_car(v)
-                rec.save_visit(vid, self.session.get("vehicle"), case, v.get("miles", ""))
+                rec.save_visit(self._vref(vid), self.session.get("vehicle"), case, v.get("miles", ""))
             except Exception as e:
                 self._records_warn(e)
             self._flush_records()
@@ -178,7 +188,7 @@ class RecordsScreen:
     def _record(self, kind, **kw):
         if not CFG.get("car_records", True) or self._test_run():
             return
-        item = {"kind": kind, "t": time.time(), "visit_ref": self.session.get("visit_id"), **kw}
+        item = {"kind": kind, "t": time.time(), "visit_ref": self._vref(self.session.get("visit_id")), **kw}
         try:
             pend = json.loads(self.session.get("records_pending") or "[]")
         except ValueError:
@@ -197,7 +207,7 @@ class RecordsScreen:
         if not key or not pend:
             return
         try:
-            rec, car, vid = car_records.CarRecords(key), self._rec_car(v), self.session.get("visit_id")
+            rec, car, vid = car_records.CarRecords(key), self._rec_car(v), self._vref(self.session.get("visit_id"))
             for x in pend:
                 if x["kind"] == "chat":
                     rec.add_chat(x["t"], x.get("sender", ""), x.get("message", ""), x.get("visit_ref") or vid)
@@ -215,7 +225,7 @@ class RecordsScreen:
         if key and live and CFG.get("car_records", True):
             try:
                 text = car_records.CarRecords(key).compare_text(live, self.session.get("telemetry_source"),
-                                                                self._rec_car(v), self.session.get("visit_id"))
+                                                                self._rec_car(v), self._vref(self.session.get("visit_id")))
             except Exception as e:
                 self._records_warn(e)
         self.session.set("past_readings", text)

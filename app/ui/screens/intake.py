@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QTextEdit, QVBoxLayout, QWidget)
 from retrieval import Retriever as LegacyRetriever
 from ui_fit import ReflowRow
+import vehicle_id
 from vehicle_id import MAKES, car_from_rom, decode_vin, make_from_ssm
 from ui.config import CFG, save_config_key
 from ui.context import MODELS, NullRetriever, TRANS, case_make, ecu_vins, make_retriever, remember_ecu_vin, use_make
@@ -293,6 +294,33 @@ class IntakeScreen:
             self._fill_years(self.cmb_p_year)
             self._fill_p_models(self.cmb_p_year.currentText())
         self._show_kb()
+
+    def _vin_mismatch(self, v):
+        """The VIN box against the car picked by hand: a VIN that decodes to another make or year is cleared (with a
+        note), so the case isn't filed under that VIN (a Legacy and a Corolla ended up under a Forester's VIN
+        after the make was changed with the old VIN still in the box). Returns the VIN to keep."""
+        vin = (v.get("vin") or "").upper()
+        if not re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", vin) or not v.get("make"):
+            return vin
+        probe = (vin, v.get("make"), v.get("year"))
+        if probe == getattr(self, "_vin_checked", None):
+            return vin
+        self._vin_checked = probe
+        try:
+            d = decode_vin(vin, CFG.get("vin_db"), nhtsa_cache_path())
+        except Exception:
+            return vin
+        mk, yr = d.get("make") or "", str(d.get("year") or "")
+        same_make = not mk or vehicle_id.slug(mk) == vehicle_id.slug(v["make"]) or \
+            os.path.basename(vehicle_id.kb_path_for(mk, CFG["kb_dir"])[0]) == \
+            os.path.basename(vehicle_id.kb_path_for(v["make"], CFG["kb_dir"])[0])
+        if same_make and (not yr or not v.get("year") or yr == str(v["year"])):
+            return vin
+        self.in_vin.clear()
+        self._say(self.txt_intake, f"[VIN] {vin} decodes to a {' '.join(x for x in (yr, mk) if x)}, but the car picked is "
+                  f"{' '.join(x for x in (str(v.get('year') or ''), v.get('make')) if x)}: VIN cleared so this case isn't "
+                  "filed under that car. Type it again if it really is this car.", T.AMBER)
+        return ""
 
     def _apply_vin(self, text):
         """Typed or read VIN -> make (loads its DB), year, and model where the VIN says it plainly."""

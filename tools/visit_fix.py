@@ -113,25 +113,42 @@ def cmd_move(dbname, vid, key, apply):
     with db:
         db.execute("UPDATE visit SET vin=?, vehicle=? WHERE id=?", (key, new_vehicle, int(vid)))
     case = json.loads(cj or "{}")
-    car_records.CarRecords(key).save_visit(vid, new_vehicle, case)
+    tag = "next" if "session_next" in dbname else "home"
+    car_records.CarRecords(key).save_visit(f"{tag}:{vid}", new_vehicle, case)
     oldf = car_records.file_for(old)
     if os.path.isfile(oldf):
         shutil.copy2(oldf, f"{oldf}.bak-{stamp}")
         r = sqlite3.connect(oldf)
-        got = r.execute("SELECT case_json FROM visit WHERE visit_ref=?", (str(vid),)).fetchone()
-        if got:
-            c = json.loads(got[0] or "{}")
-            c["moved_to"] = key
-            with r:
-                r.execute("UPDATE visit SET case_json=? WHERE visit_ref=?", (json.dumps(c), str(vid)))
+        for ref in (f"{tag}:{vid}", str(vid)):
+            got = r.execute("SELECT case_json, vehicle FROM visit WHERE visit_ref=?", (ref,)).fetchone()
+            if got and (ref != str(vid) or got[1] == vehicle):
+                c = json.loads(got[0] or "{}")
+                c["moved_to"] = key
+                with r:
+                    r.execute("UPDATE visit SET case_json=? WHERE visit_ref=?", (json.dumps(c), ref))
+                break
         r.close()
     print("moved")
+
+
+def cmd_records():
+    """Record files whose plain visit numbers were written by both apps (before visit names carried the app)."""
+    import car_records
+    seen = {}
+    for p in dbs():
+        db = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        for vid, key, vehicle in db.execute("SELECT id, vin, vehicle FROM visit"):
+            seen.setdefault((key, str(vid)), []).append(f"{os.path.basename(p)}: {vehicle}")
+    for (key, vid), where in sorted(seen.items()):
+        if len(where) > 1 and os.path.isfile(car_records.file_for(key)):
+            print(f"! {os.path.basename(car_records.file_for(key))} visit {vid} is claimed by both apps: " + " | ".join(where))
 
 
 def main():
     a = [x for x in sys.argv[1:] if x != "--apply"]
     if not a or a[0] == "list":
         cmd_list()
+        cmd_records()
     elif a[0] == "move" and len(a) == 4:
         cmd_move(a[1], a[2], a[3], "--apply" in sys.argv)
     else:
