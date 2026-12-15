@@ -5,8 +5,9 @@ import os
 import re
 import sqlite3
 import theme as T
+import time
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLineEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QLabel, QCheckBox, QHBoxLayout, QLineEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget
 from ui_fit import ReflowRow
 from ui.config import CFG
 from ui import prompts
@@ -40,6 +41,10 @@ class ChatScreen:
         self.txt_chat = QTextEdit()
         self.txt_chat.setReadOnly(True)
         lay.addWidget(self.txt_chat)
+        self.lbl_wide = QLabel("")
+        self.lbl_wide.setStyleSheet(f"color: {T.AMBER};")
+        self.lbl_wide.hide()
+        lay.addWidget(self.lbl_wide)
         row = QHBoxLayout()
         self.in_chat = QLineEdit()
         self.in_chat.setPlaceholderText("Ask about the case (it already knows the Intake). /torque <part> and /fsm <words> "
@@ -289,22 +294,28 @@ class ChatScreen:
         from it (wide, then narrow). Then, when the model is free, a short field brief is streamed from it."""
         active_dtcs, q_text = self.session.retrieval_query()
         gen = self._wide_gen = getattr(self, "_wide_gen", 0) + 1
-        self._say(self.txt_chat, ("  [*] Case saved: looking" if auto else "  [*] Looking")
-                  + " across every make's owner reports for the same code meaning / symptoms...", T.MUTED)
+        self._say_free(("  [*] Case saved: looking" if auto else "  [*] Looking")
+                       + " across every make's owner reports for the same code meaning / symptoms...", T.MUTED)
         w = WideWorker(self.retriever, active_dtcs, q_text, self.session.get("telemetry") or "",
                        compact=not (self.mgr.home and not self.mgr.pc_why))
         self.wide_workers = [x for x in getattr(self, "wide_workers", []) if x.isRunning()] + [w]
         self.wide_worker = w
         scan = []
 
+        t0 = time.time()
+        self.lbl_wide.setText("ACROSS ALL CARS: scanning every make's owner reports...")
+        self.lbl_wide.show()
+
         def progress(make, n):
             if gen == self._wide_gen:
                 scan.append(n)
-                self._say_free(f"      {make}: {n} matching thread{'s' * (n != 1)}", T.MUTED)
+                self.lbl_wide.setText(f"ACROSS ALL CARS: {len(scan)} makes scanned, {sum(scan)} matching threads so far "
+                                      f"(last: {make}, {n}) · {time.time() - t0:.0f} s · chat still works meanwhile")
 
         def done(text):
             if gen != self._wide_gen:
                 return
+            self.lbl_wide.hide()
             if not text:
                 self._say_free("  no owner-confirmed fixes found across makes for this case", T.AMBER)
                 return

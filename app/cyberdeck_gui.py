@@ -25,6 +25,7 @@ import re
 import shlex
 import sqlite3
 import sys
+import signal
 import threading
 import time
 import traceback
@@ -519,6 +520,9 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
                           T.AMBER)
                 e.ignore()
                 return
+        watchdog = threading.Timer(15.0, lambda: os.kill(os.getpid(), signal.SIGKILL))
+        watchdog.daemon = True
+        watchdog.start()
         self._stop_voice()
         self.act_stop()
         stuck = self.worker is not None and not self.worker.wait(8000)
