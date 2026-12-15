@@ -25,6 +25,7 @@ import re
 import shlex
 import sqlite3
 import sys
+import signal
 import threading
 import time
 import traceback
@@ -90,7 +91,7 @@ from ui.screens.parts import RepairPartsScreen
 from ui.screens.two_way import TwoWayTestsScreen
 import faithfulness
 import ui.context
-from ui.context import ctx_factor
+from ui.context import ctx_factor, fit_prompt
 
 
 class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, MaintenanceScreen, SuspectsScreen, RepairPlanScreen, VerdictScreen, RepairPartsScreen, TwoWayTestsScreen, QMainWindow):
@@ -454,24 +455,42 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
              check=True, check_against=None):
         """Stream one model answer into out, optionally running the source check against the manual pages."""
         sys_prompt = FAST_SYSTEM if role == "fast" else DEEP_SYSTEM
+        if not self.on_pc():
+            prompt = fit_prompt(prompt, int((CFG["max_context_len"] - 600) * 2.3) - len(sys_prompt))
         room = self.answer_room(prompt, sys_prompt)
         max_new_tokens = min(max_new_tokens, room) if max_new_tokens else room
         self.worker = GenWorker(self.mgr, role, prompt, keep_history, max_new_tokens, temperature)
         plain = QTextCharFormat()
         plain.setForeground(QColor(T.TEXT))
 
-        def tok(t):
+        pending = []
+
+        def flush():
+            if not pending:
+                return
+            text = "".join(pending)
+            pending.clear()
             c = out.textCursor()
             c.movePosition(QTextCursor.MoveOperation.End)
-            c.insertText(t, plain)
+            c.insertText(text, plain)
             out.setTextCursor(c)
             out.ensureCursorVisible()
+
+        timer = QTimer(out)
+        timer.setInterval(100)
+        timer.timeout.connect(flush)
+        timer.start()
+
+        def tok(t):
+            pending.append(t)
 
         def status(s):
             self.lbl_llm.setText(s.upper())
             self.lbl_llm.setStyleSheet(BUSY)
 
         def done(text):
+            timer.stop()
+            flush()
             self._llm_idle()
             if "[LLM error" in text:
                 self.lbl_llm.setText("model error: see the answer box")
@@ -517,10 +536,12 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
                           T.AMBER)
                 e.ignore()
                 return
+        watchdog = threading.Timer(15.0, lambda: os.kill(os.getpid(), signal.SIGKILL))
+        watchdog.daemon = True
+        watchdog.start()
         self._stop_voice()
         self.act_stop()
-        if self.worker is not None:
-            self.worker.wait(5000)
+        stuck = self.worker is not None and not self.worker.wait(8000)
         if getattr(self, "chart_worker", None) is not None:
             self.chart_worker.stop_flag.set()
             self.chart_worker.wait(10000)
@@ -535,6 +556,10 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
                   + getattr(self, "idea_workers", [])):
             if w is not None:
                 w.wait(10000)
+        if stuck:
+            print("close: an answer was still running after STOP; exiting without unloading the models")
+            sys.stdout.flush()
+            os._exit(0)
         self.mgr.release_all()
         super().closeEvent(e)
 

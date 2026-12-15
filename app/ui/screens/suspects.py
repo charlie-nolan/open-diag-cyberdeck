@@ -15,7 +15,7 @@ import workflow
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut, QTextCursor
 from PyQt6.QtWidgets import (
-    QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QRadioButton, QTabWidget, QTextEdit,
+    QButtonGroup, QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QRadioButton, QTabWidget, QTextEdit,
     QVBoxLayout, QWidget)
 from ui_fit import ReflowRow
 from ui.config import CFG
@@ -103,6 +103,10 @@ class SuspectsScreen:
         b.setStyleSheet(f"background-color: {T.FOREST}; color: {T.TEXT};")
         b.clicked.connect(self.act_suspects_submit)
         row.add(b)
+        self.chk_harder_s = QCheckBox("THINK HARDER")
+        self.chk_harder_s.setToolTip("On the deck: this answer from the deep model (4B, slower) instead of the fast "
+                                     "one (1.7B). On the PC it changes nothing.")
+        row.add(self.chk_harder_s)
         lay.addWidget(row)
         legend = QLabel(
             f"Each line's source, checked by the deck: <span style='color:{T.OK}'>■ manual</span> &nbsp; "
@@ -241,8 +245,9 @@ class SuspectsScreen:
             if nc:
                 from ui.models import ThinkingDeepModel
                 ThinkingDeepModel.NEXT_CALL = nc
-            self._run("deep", prompt, self.txt_suspects, self._suspects_done, temperature=0.0,
-                      max_new_tokens=3000 if on_pc else 1300, check=False)
+            role = "deep" if on_pc else self.answer_role(self.chk_harder_s.isChecked())
+            self._run(role, prompt, self.txt_suspects, self._suspects_done, temperature=0.0,
+                      max_new_tokens=3000 if on_pc else self.deck_cap(), check=False)
 
         key = (case, q_text, tuple(active_dtcs))
         if (rerank or none_of) and getattr(self, "_suspects_ctx", (None, ""))[0] == key:
@@ -286,8 +291,10 @@ class SuspectsScreen:
                     if CFG.get("suspects_seed", 42) is not None:
                         nc["seed"] = int(CFG.get("suspects_seed", 42))
                     ThinkingDeepModel.NEXT_CALL = nc
-                self._run("deep", self._suspects_given, self.txt_suspects,
-                          self._suspects_done, temperature=0.0, max_new_tokens=3000 if on_pc else 1300, check=False)
+                role = "deep" if on_pc else self.answer_role(self.chk_harder_s.isChecked())
+                self._run(role, self._suspects_given, self.txt_suspects,
+                          self._suspects_done, temperature=0.0, max_new_tokens=3000 if on_pc else self.deck_cap(),
+                          check=False)
 
             self._after_thread(w, retry)
             return

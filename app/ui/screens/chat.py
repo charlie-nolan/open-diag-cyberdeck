@@ -5,7 +5,9 @@ import os
 import re
 import sqlite3
 import theme as T
-from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLineEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget
+import time
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QLabel, QCheckBox, QHBoxLayout, QLineEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget
 from ui_fit import ReflowRow
 from ui.config import CFG
 from ui import prompts
@@ -39,6 +41,10 @@ class ChatScreen:
         self.txt_chat = QTextEdit()
         self.txt_chat.setReadOnly(True)
         lay.addWidget(self.txt_chat)
+        self.lbl_wide = QLabel("")
+        self.lbl_wide.setStyleSheet(f"color: {T.AMBER};")
+        self.lbl_wide.hide()
+        lay.addWidget(self.lbl_wide)
         row = QHBoxLayout()
         self.in_chat = QLineEdit()
         self.in_chat.setPlaceholderText("Ask about the case (it already knows the Intake). /torque <part> and /fsm <words> "
@@ -94,8 +100,27 @@ class ChatScreen:
         line = declarative_notes(msg)
         if not line:
             return
+        if self._deck_wrote(line):
+            self._say(self.txt_chat, "  [note] not added to your notes: it repeats text the deck wrote (a model's idea, "
+                      "not something you saw or did)", T.MUTED)
+            return
         notes = (self.session.get("chat_notes") or "") + "\n- " + line
         self.session.set("chat_notes", notes.strip()[-self.CHAT_NOTES_MAX:])
+
+    def _deck_wrote(self, line):
+        """True when a chat line is (mostly) text the deck itself wrote: a model answer, a saved debate or wildcard,
+        a verdict or the across-cars block, pasted or sent back into chat."""
+        norm = " ".join(line.lower().split())
+        if len(norm) < 40:
+            return False
+        probe = norm[:120]
+        shown = self.txt_chat.toPlainText()
+        cut = shown.rfind(line[:60])
+        sources = [shown[:cut] if cut >= 0 else shown] + [a for _, a in getattr(self, "chat_hist", [])]
+        sources += [getattr(self, "last_wildcard", "") or "", getattr(self, "last_debate", "") or ""]
+        sources += [self.session.get(k) or "" for k in ("saved_wildcard", "saved_debate", "final_verdict",
+                                                          "wide_evidence", "suspects_json", "earlier_visits")]
+        return any(probe in " ".join(src.lower().split()) for src in sources if src)
 
     def act_chat_clear(self, keep_screen=False):
         if not keep_screen:
@@ -235,6 +260,26 @@ class ChatScreen:
         active_dtcs, q_text = self.session.retrieval_query(f"{recent} {msg}".strip())
         self._lookup(q_text, 5000, go, scraped=True, verified_only=True, dtcs=active_dtcs)
 
+    def _say_free(self, text, color, who=None):
+        """Chat output that isn't an answer (the across-cars scan) waits while an answer is streaming, so it is never
+        printed in the middle of one."""
+        held = self.__dict__.setdefault("_held_chat", [])
+        held.append((text, color, who))
+        if len(held) == 1:
+            self._flush_held()
+
+    def _flush_held(self):
+        w = getattr(self, "worker", None)
+        if w is not None and w.isRunning() and w is not getattr(self, "_brief_worker", None):
+            QTimer.singleShot(400, self._flush_held)
+            return
+        held, self._held_chat = self.__dict__.get("_held_chat", []), []
+        for text, color, who in held:
+            if who:
+                self._say(self.txt_chat, text, color, who=who)
+            else:
+                self._say(self.txt_chat, text, color)
+
     def act_wide(self):
         """/wide: run the cross-make pass again by hand (it also runs by itself when the case is saved)."""
         active_dtcs, q_text = self.session.retrieval_query()
@@ -249,30 +294,36 @@ class ChatScreen:
         from it (wide, then narrow). Then, when the model is free, a short field brief is streamed from it."""
         active_dtcs, q_text = self.session.retrieval_query()
         gen = self._wide_gen = getattr(self, "_wide_gen", 0) + 1
-        self._say(self.txt_chat, ("  [*] Case saved: looking" if auto else "  [*] Looking")
-                  + " across every make's owner reports for the same code meaning / symptoms...", T.MUTED)
+        self._say_free(("  [*] Case saved: looking" if auto else "  [*] Looking")
+                       + " across every make's owner reports for the same code meaning / symptoms...", T.MUTED)
         w = WideWorker(self.retriever, active_dtcs, q_text, self.session.get("telemetry") or "",
                        compact=not (self.mgr.home and not self.mgr.pc_why))
         self.wide_workers = [x for x in getattr(self, "wide_workers", []) if x.isRunning()] + [w]
         self.wide_worker = w
         scan = []
 
+        t0 = time.time()
+        self.lbl_wide.setText("ACROSS ALL CARS: scanning every make's owner reports...")
+        self.lbl_wide.show()
+
         def progress(make, n):
             if gen == self._wide_gen:
                 scan.append(n)
-                self._say(self.txt_chat, f"      {make}: {n} matching thread{'s' * (n != 1)}", T.MUTED)
+                self.lbl_wide.setText(f"ACROSS ALL CARS: {len(scan)} makes scanned, {sum(scan)} matching threads so far "
+                                      f"(last: {make}, {n}) · {time.time() - t0:.0f} s · chat still works meanwhile")
 
         def done(text):
             if gen != self._wide_gen:
                 return
+            self.lbl_wide.hide()
             if not text:
-                self._say(self.txt_chat, "  no owner-confirmed fixes found across makes for this case", T.AMBER)
+                self._say_free("  no owner-confirmed fixes found across makes for this case", T.AMBER)
                 return
             self.session.set("wide_evidence", text)
             self.last_case = self.session.case_summary()
-            self._say(self.txt_chat, text, T.TEXT, who=f"Across all cars ({sum(scan)} threads, {len(scan)} makes)")
-            self._say(self.txt_chat, "  [✓] kept with the case: chat, debate, wildcard, Suspects and the repair plan "
-                      "use it (/wide clear removes it)", T.OK)
+            self._say_free(text, T.TEXT, who=f"Across all cars ({sum(scan)} threads, {len(scan)} makes)")
+            self._say_free("  [✓] kept with the case: chat, debate, wildcard, Suspects and the repair plan "
+                           "use it (/wide clear removes it)", T.OK)
             if hasattr(self, "_suspects_wide_ready"):
                 self._suspects_wide_ready()
             if CFG.get("auto_wide_brief", True) and not (self.worker is not None and self.worker.isRunning()) \
