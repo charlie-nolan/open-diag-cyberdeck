@@ -62,7 +62,7 @@ class IntakeScreen:
         self.in_vin = QLineEdit()
         self.in_vin.setPlaceholderText("VIN (17 characters): filled by READ CAR when the car reports it, or type it")
         self.in_vin.setMaxLength(20)
-        self.in_vin.editingFinished.connect(lambda: self._apply_vin(self.in_vin.text()))
+        self.in_vin.editingFinished.connect(self._vin_edited)
         self.lbl_kb = QLabel("")
         self.lbl_kb.setWordWrap(True)
         vin_row.addWidget(QLabel("VIN"))
@@ -274,10 +274,18 @@ class IntakeScreen:
             self._fill_p_models(self.cmb_p_year.currentText())
         self._show_kb()
 
+    def _vin_edited(self):
+        """editingFinished fires on every focus change, not only after typing: a VIN already decoded is not decoded
+        and announced again (leaving the box twice printed the VIN and visit history twice)."""
+        text = self.in_vin.text()
+        if text.strip().upper() != getattr(self, "_vin_applied", None):
+            self._apply_vin(text)
+
     def _apply_vin(self, text):
         """Typed or read VIN -> make (loads its DB), year, and model where the VIN says it plainly."""
         if not text.strip():
             return
+        self._vin_applied = text.strip().upper()
         d = decode_vin(text, CFG.get("vin_db"), nhtsa_cache_path())
         if d["note"] and not d["make"]:
             self._say(self.txt_intake, f"[VIN] {d['note']}", T.AMBER)
