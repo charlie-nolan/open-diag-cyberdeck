@@ -463,18 +463,34 @@ class CyberdeckApp(VoiceScreen, IntakeScreen, RecordsScreen, ChatScreen, Mainten
         plain = QTextCharFormat()
         plain.setForeground(QColor(T.TEXT))
 
-        def tok(t):
+        pending = []
+
+        def flush():
+            if not pending:
+                return
+            text = "".join(pending)
+            pending.clear()
             c = out.textCursor()
             c.movePosition(QTextCursor.MoveOperation.End)
-            c.insertText(t, plain)
+            c.insertText(text, plain)
             out.setTextCursor(c)
             out.ensureCursorVisible()
+
+        timer = QTimer(out)
+        timer.setInterval(100)
+        timer.timeout.connect(flush)
+        timer.start()
+
+        def tok(t):
+            pending.append(t)
 
         def status(s):
             self.lbl_llm.setText(s.upper())
             self.lbl_llm.setStyleSheet(BUSY)
 
         def done(text):
+            timer.stop()
+            flush()
             self._llm_idle()
             if "[LLM error" in text:
                 self.lbl_llm.setText("model error: see the answer box")
