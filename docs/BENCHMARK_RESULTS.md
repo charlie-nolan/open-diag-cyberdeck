@@ -84,8 +84,11 @@ This is why the v2 pipeline adds more data, Stage 0 pretraining and a lower lear
 
 These times were not measured on a board. They are token counts from the Qwen3 tokenizer on the last held-out
 question of each kind, multiplied by assumed NPU speeds: 38 tokens/s prefill and 6.8 tokens/s output for an RK3588
-`w8a8_g128` 4B model, and 52 / 12.5 for an RK3576 `w4a16_g128` model. I don't own an RK3576, and the RK3588 rates
-still have to be checked against a real run on the deck.
+`w8a8_g128` 4B model, and 52 / 12.5 for an RK3576 `w4a16_g128` model. I don't own an RK3576.
+
+**Measured since (2026-12-14):** on the deck, with the app closed (`tools/rkllm_bench.py`), a fine-tuned 4B
+`W8A8_G128` generates about **3.1 tokens/s**, less than half the 6.8 assumed here, and the fine-tuned 1.7B about
+6.7 tokens/s. The simulated RK3588 times below are too optimistic for the 4B.
 
 ![Simulated NPU time per answer](benchmarks/benchmark_op5_npu_speed.png)
 

@@ -43,7 +43,7 @@ Scored on 140 real repairs from 25 makes where the owner confirmed the fix, all 
 Each cell is the owner's fix in the model's top 3 / at #1, with the app's evidence and with the model alone
 (Dec 2026, RTX 3070, Q8):
 
-| Model | With evidence | Model alone | Time per answer | Unsupported numbers in 140 answers |
+| Model | With evidence | Model alone | Time per answer on the PC (RTX 3070) | Unsupported numbers in 140 answers |
 |---|---|---|---|---|
 | Qwen4-35B-A3B (PC, thinking) | 101 / 50 | 95 / 42 | 159 s | 18 |
 | **Tuned 4B (v3, w 0.3)** | 98 / 46 | 69 / 32 | 18 s | 3 |
@@ -51,15 +51,20 @@ Each cell is the owner's fix in the model's top 3 / at #1, with the app's eviden
 | Stock Qwen3-4B-Instruct-2507 | 91 / 40 | 56 / 18 | 18 s | 273 |
 | Stock Qwen3-1.7B | 71 / 44 | 38 / 21 | 5 s | 38 |
 
-With the databases behind it, the tuned 4B is within a few cases of Qwen4 at a ninth of the time, and the tuned
-1.7B is close behind in half that time. Qwen4's advantage is what it knows without help. Training mostly fixed the stock
+With the databases behind it, the tuned 4B is within a few cases of Qwen4 and the tuned 1.7B is close behind.
+Qwen4's advantage is what it knows without help. Training mostly fixed the stock
 models' habit of inventing specs. Full method, blend sweep, judge and audit results:
 [docs/BLEND_SWEEP_V3.md](docs/BLEND_SWEEP_V3.md). Older rounds: [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md),
 [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md), [docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md).
 
 ![Full 140-case test](docs/benchmarks/v3_full140_1p7b_vs_4b.png)
 
-The tuned models have only been scored on the PC so far; their NPU versions for the deck are being converted.
+**Speed on the deck is a different story.** The times in the table are from the PC's RTX 3070 running Q8 GGUF
+files, not from the Orange Pi. Measured on the deck's NPU with the app closed (`tools/rkllm_bench.py`, 2026-12-14),
+the tuned 1.7B generates about **6.7 tokens/s** and the tuned 4B about **3.1 tokens/s** (both RKLLM `W8A8_G128`),
+against about 40 tokens/s for Qwen4 Q4 on the PC ([BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md)). The deck is slow
+but usable: you watch the answer stream in. Full answer times on the deck haven't been measured yet. The accuracy
+scores also come from the PC's Q8 files, not from the `.rkllm` files the deck runs.
 
 ## The idea: a master mechanic, not just a manual
 
