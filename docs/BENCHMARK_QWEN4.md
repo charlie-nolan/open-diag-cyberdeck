@@ -105,8 +105,8 @@ the bare model with no database text.
 
 - **Qwen4 over Qwen3.6.** In the same Home steps setup Qwen4 has the fix in its top five in 23 (Q4) and 24 (Q6) of 29
   cases against 20.
-- **Cross-make evidence is the largest single gain.** The same thinking pass went from 8 / 16 / 20 to 12 / 21 / 23
-  when the block of owner-confirmed fixes for the same code meaning on every make was added, and it stopped
+- **Cross-make evidence is the largest single gain.** The same thinking pass went from 8 at #1, 16 in the top 3 and 20 in the top 5 to 12, 21
+  and 23 when the block of owner-confirmed fixes for the same code meaning on every make was added, and it stopped
   refusing.
 - **The "needs more data" stop rule costs cases.** These cases carry no live data, and the one-pass and thinking arms
   refused 2-5 of them, mostly ones other arms solved. Steps mode never refuses.
@@ -132,8 +132,8 @@ makes (same rules, different seed, none shared with the first set; 2 are stopped
 
 The gain holds on cases the tuning never saw: about +7 points at rank one and +18 in the top three over the previous
 setup. Low reasoning effort gives the same result within noise in two thirds of the time, so it is the app's default
-(`home_llamacpp_effort`). On the first set, low effort scored 9 / 21 / 25 at 83 s and Q6 with the same setup
-9 / 20 / 23 at 162 s.
+(`home_llamacpp_effort`). On the first set, low effort scored 9 at #1, 21 in the top 3 and 25 in the top 5 at 83 s,
+and Q6 with the same setup 9, 20 and 23 at 162 s.
 
 ### Limits
 
@@ -142,7 +142,7 @@ setup. Low reasoning effort gives the same result within noise in two thirds of 
 - Three of the cases cannot be reached from the codes (for example a loose fuel cap behind a random-misfire code).
 - Times were measured while other work ran on the PC, and steps mode re-reads the manual text on every call.
 - A first round, before the sampling and context were set as above (temperature 0, 3,500-character context, steps
-  mode), gave Qwen3.6 Q4 9 / 13 / 19 and Qwen4 Q8 5 / 18 / 22.
+  mode), gave Qwen3.6 Q4 9 at #1, 13 in the top 3 and 19 in the top 5, and Qwen4 Q8 5, 18 and 22.
 
 ### Per case
 

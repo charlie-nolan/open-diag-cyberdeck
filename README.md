@@ -39,28 +39,35 @@ and lots of cars, newer ones especially, may not work.
 
 ## How well it works
 
-Scored on 140 real repairs from 25 makes where the owner confirmed the fix, all locked away before any training.
-Each cell is the owner's fix in the model's top 3 / at #1, with the app's evidence and with the model alone
-(Dec 2026, RTX 3070, Q8):
+Scored on 140 real repairs from 25 makes where the owner confirmed the fix, all locked away before any training
+(Dec 2026). Each model was asked for its three most likely causes. Each cell is the share of the 140 cases where the
+owner's actual fix was among those three (**top 3**) or was the model's first pick (**#1**), with the case count in
+brackets. **With evidence** means the model got the app's manual pages, cards and owner reports for that car; **model
+alone** means it got only the codes and symptoms. On 140 cases, gaps of about 6 cases (4 points) or fewer are noise.
 
-| Model | With evidence | Model alone | Time per answer on the PC (RTX 3070) | Unsupported numbers in 140 answers |
-|---|---|---|---|---|
-| Qwen4-35B-A3B (PC, thinking) | 101 / 50 | 95 / 42 | 159 s | 18 |
-| **Tuned 4B (v3, w 0.3)** | 98 / 46 | 69 / 32 | 18 s | 3 |
-| **Tuned 1.7B (v3, w 0.5)** | 91 / 42 | 67 / 23 | 9 s | 2 |
-| Stock Qwen3-4B-Instruct-2507 | 91 / 40 | 56 / 18 | 18 s | 273 |
-| Stock Qwen3-1.7B | 71 / 44 | 38 / 21 | 5 s | 38 |
+| Model | Fix in top 3, with evidence | Fix at #1, with evidence | Fix in top 3, model alone | Fix at #1, model alone | Time per answer on the PC (RTX 3070) | Invented numbers in 140 answers |
+|---|---|---|---|---|---|---|
+| Qwen4-35B-A3B (PC, thinking, Q4) | 72% (101) | 36% (50) | 68% (95) | 30% (42) | 159 s | 18 |
+| **Tuned 4B (v3, w 0.3)** | 70% (98) | 33% (46) | 49% (69) | 23% (32) | 18 s | 3 |
+| **Tuned 1.7B (v3, w 0.5)** | 65% (91) | 30% (42) | 48% (67) | 16% (23) | 9 s | 2 |
+| Stock Qwen3-4B-Instruct-2507 \* | 65% (91) | 29% (40) | 40% (56) | 13% (18) | 18 s | 273 |
+| Stock Qwen3-1.7B | 51% (71) | 31% (44) | 27% (38) | 15% (21) | 5 s | 38 |
 
-With the databases behind it, the tuned 4B is within a few cases of Qwen4 and the tuned 1.7B is close behind.
-Qwen4's advantage is what it knows without help. Training mostly fixed the stock
-models' habit of inventing specs. Full method, blend sweep, judge and audit results:
+Times are on the PC, not the deck (see deck speeds below). Qwen4 ran as a Q4 file with thinking on; the other models
+ran as Q8 files. \* Stock 4B ran in an earlier round with a 1,300-token answer cap and was cut off on 49 of its 140
+answers, which costs it a little; the others had a 2,000-token cap. "Invented numbers" are specs, torques, prices and
+part numbers that no page the model was given supports.
+
+With evidence, the tuned 4B is within the noise of Qwen4 (3 cases behind on top 3, 4 at #1), and the tuned 1.7B is
+7 cases behind the 4B. Without evidence Qwen4 is far ahead (95 against 69 in the top 3): its advantage is what it
+knows without help. Training mostly fixed the stock models' habit of inventing specs. Full method, blend sweep, judge and audit results:
 [docs/BLEND_SWEEP_V3.md](docs/BLEND_SWEEP_V3.md). Older rounds: [docs/BENCHMARK_V2_HOLDOUT.md](docs/BENCHMARK_V2_HOLDOUT.md),
 [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md), [docs/BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md).
 
 ![Full 140-case test](docs/benchmarks/v3_full140_1p7b_vs_4b.png)
 
-**Speed on the deck is a different story.** The times in the table are from the PC's RTX 3070 running Q8 GGUF
-files, not from the Orange Pi. Measured on the deck's NPU with the app closed (`tools/rkllm_bench.py`, 2026-12-14),
+**Speed on the deck is a different story.** The times in the table are from the PC's RTX 3070 running GGUF files,
+not from the Orange Pi. Measured on the deck's NPU with the app closed (`tools/rkllm_bench.py`, 2026-12-14),
 the tuned 1.7B generates about **6.7 tokens/s** and the tuned 4B about **3.1 tokens/s** (both RKLLM `W8A8_G128`),
 against about 40 tokens/s for Qwen4 Q4 on the PC ([BENCHMARK_QWEN4.md](docs/BENCHMARK_QWEN4.md)). The deck is slow
 but usable: you watch the answer stream in. Full answer times on the deck haven't been measured yet. The accuracy

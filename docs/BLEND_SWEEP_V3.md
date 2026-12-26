@@ -25,11 +25,11 @@ Detail pages:
 - **Stock 4B still invents numbers** (13 unsupported specs in 10 answers). No tuned model wrote more than one.
 - **The full 140-case test settles the picks.** With the app's evidence, the 1.7B at w 0.5 found the owner's fix
   in the top 3 on 91 of 140 (v2's 4B Soup: 90) in 9.3 s per answer against 14.5 s on the PC's GPU. **The 4B at w 0.3 is the best
-  model overall:** 98 in the top 3 and 46 at #1 with evidence, both the highest of any model, and 69 / 32 working
+  model overall:** 98 in the top 3 and 46 at #1 with evidence, both the highest of any model, and 69 in the top 3 and 32 at #1 working
   alone. [Details below.](#full-140-case-test)
 - **Qwen4-35B (the PC model) is the strongest overall, mostly on its own knowledge.** On the full 140 with its
   model-card settings it found 101 in the top 3 and 50 at #1 with evidence, a few cases ahead of the tuned 4B, and
-  95 / 42 working alone, far ahead of every small model. On the PC it takes about 2.5 minutes per answer against 18 s, and it
+  95 in the top 3 and 42 at #1 working alone, far ahead of every small model. On the PC it takes about 2.5 minutes per answer against 18 s, and it
   wrote 18 unsupported numbers where the tuned models wrote 2-3. [Details below.](#qwen4-35b)
 
 ![Owner's fix found, by blend weight](benchmarks/v3_sweep_by_blend.png)
