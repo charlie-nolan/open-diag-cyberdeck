@@ -76,7 +76,7 @@ rejected answers in DPO), and it holds on cars the model never saw.
 ![Time per answer and cut-offs](benchmarks/v2_time_and_cutoffs.png)
 
 Stock writes the longest answers. It hit the 1,300-token cap on 49 of 140, so a third of its lists were cut short.
-The tunes run 12-15 s per answer on the PC at Q8. On the deck that time scales with NPU decode speed; see the
+The tunes run 12-15 s per answer on the PC at Q8. On the deck that time scales with NPU decode speed, measured since at about 3.1 tokens/s for a fine-tuned 4B ([BLEND_SWEEP_V3.md](BLEND_SWEEP_V3.md#speed)); see also the simulated
 [speed chart](benchmarks/benchmark_op5_npu_speed.png).
 
 ## Why SFT, DPO and Soup tie

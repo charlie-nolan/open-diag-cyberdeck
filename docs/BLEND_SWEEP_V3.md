@@ -17,19 +17,19 @@ Detail pages:
 - **The v3 DPO step moved the weights.** v2's DPO changed 0.37% of the weights and did nothing measurable. v3's
   changed 25% (4B) and 20% (1.7B), so blending SFT and DPO now gives different models.
 - **The tuned 1.7B is the surprise.** On the 10-case sweep, at 30% DPO it found the owner's fix in the top 3 on 8 of 10 cases by the
-  judge and 7 by the audit, level with most 4B blends, at about 9 s per answer against 17-19 s.
+  judge and 7 by the audit, level with most 4B blends, at about 9 s per answer against 17-19 s on the PC's GPU.
 - **More DPO makes both sizes wordier.** Pure DPOv3 on the 4B wrote past the deck's old 1,300-token cap on every
   case. On the 1.7B, more DPO also means fewer manual citations and more format slips.
 - **On the 4B, more DPO trades #1 for top-3.** At w 0.7-0.85 the fix is in the top 3 on 8-9 of 10 cases (v2's
   Soup: 6), but at #1 on only 1 (v2's Soup: 4). Broad, merged suspects explain most of the gain.
 - **Stock 4B still invents numbers** (13 unsupported specs in 10 answers). No tuned model wrote more than one.
 - **The full 140-case test settles the picks.** With the app's evidence, the 1.7B at w 0.5 found the owner's fix
-  in the top 3 on 91 of 140 (v2's 4B Soup: 90) in 9.3 s per answer against 14.5 s. **The 4B at w 0.3 is the best
-  model overall:** 98 in the top 3 and 46 at #1 with evidence, both the highest of any model, and 69 / 32 working
+  in the top 3 on 91 of 140 (v2's 4B Soup: 90) in 9.3 s per answer against 14.5 s on the PC's GPU. **The 4B at w 0.3 is the best
+  model overall:** 98 in the top 3 and 46 at #1 with evidence, both the highest of any model, and 69 in the top 3 and 32 at #1 working
   alone. [Details below.](#full-140-case-test)
 - **Qwen4-35B (the PC model) is the strongest overall, mostly on its own knowledge.** On the full 140 with its
   model-card settings it found 101 in the top 3 and 50 at #1 with evidence, a few cases ahead of the tuned 4B, and
-  95 / 42 working alone, far ahead of every small model. It takes about 2.5 minutes per answer against 18 s, and it
+  95 in the top 3 and 42 at #1 working alone, far ahead of every small model. On the PC it takes about 2.5 minutes per answer against 18 s, and it
   wrote 18 unsupported numbers where the tuned models wrote 2-3. [Details below.](#qwen4-35b)
 
 ![Owner's fix found, by blend weight](benchmarks/v3_sweep_by_blend.png)
@@ -67,7 +67,7 @@ got 151 pairs and the 1.7B 181.
 
 **The two sizes.** The 4B reuses v2's CPT and SFT (Qwen3-4B-Instruct-2507 base) and only retrains DPO. The 1.7B
 (Qwen3-1.7B base) went through the whole chain for the first time. It matters because the 1.7B decodes about twice
-as fast on the deck's NPU.
+as fast on the deck's NPU: 6.7 tokens/s against 3.1 for the 4B, measured on the deck.
 
 ### What a blend is, and why sweep it
 
@@ -126,6 +126,11 @@ plug, or both"), which catches more fixes in the top 3 but gives the mechanic a 
 
 ### Speed
 
+**Every time on this page is from the PC** (RTX 3070, Q8 GGUF), not the deck. On the deck's NPU, measured with the
+app closed (`tools/rkllm_bench.py`, 2026-12-14, RKLLM `W8A8_G128`), the tuned 1.7B generates about 6.7 tokens/s and
+the tuned 4B about 3.1 tokens/s, against about 40 tokens/s for Qwen4 Q4 on the PC. The deck is slow but usable: the
+answer streams as it's written. Full answer times on the deck haven't been measured yet.
+
 ![Speed against accuracy](benchmarks/v3_sweep_speed_vs_accuracy.png)
 
 The tuned 1.7B sits up and to the left of every 4B: the same top-3 rate at about half the time. Stock 1.7B is the
@@ -135,8 +140,8 @@ tests).
 ![Answer length](benchmarks/v3_sweep_length.png)
 
 Length grows with DPO for both sizes. The 4B at w 1.0 averaged 1,638 tokens and went over 1,300 on all 10 cases;
-pure SFT averaged 948. On the deck a longer cap is acceptable because the answer streams as it's written, but every
-extra 500 tokens is roughly another minute on the NPU.
+pure SFT averaged 948. On the deck a longer cap is acceptable because the answer streams as it's written, but at 3-7
+tokens/s every extra token is felt.
 
 ### Use of the manual and the database
 
@@ -158,7 +163,7 @@ For the deck:
 
 - **1.7B at w 0.5 as the default model.** It matches the old 4B Soup on the full 140 with evidence, beats it on
   top-3 without evidence, invents numbers almost never (2 in 140 answers), and runs about a third faster on the PC
-  and about twice as fast on the NPU. It wants the longer 2,000-token cap: 47 of its 140 answers ran past 1,300.
+  and about twice as fast as the 4B on the NPU (6.7 against 3.1 tokens/s, measured). It wants the longer 2,000-token cap: 47 of its 140 answers ran past 1,300.
 - **4B at w 0.3 as the "think harder" model, replacing the v2 Soup.** It is the only model that improves both
   numbers that matter with evidence: 98 in the top 3 (Soup 90) and 46 at #1 (Soup 42). Without evidence it finds
   69 against 60, though it ranks #1 a little less (32 against 36). Both deck models fit in the Orange Pi 5's 16 GB
@@ -250,8 +255,9 @@ The other rows are the same 10 cases from the full runs.
   differences of about 6 cases or fewer are not meaningful.
 - **Two graders, one rule.** The gemma judge and the Claude audit use the same rule and agree on 95% of calls, but
   matching a part name to an owner's description still takes judgment.
-- **Hardware.** Scored on the PC at Q8. The deck runs RKLLM `W8A8_G128` on the RK3588 NPU, so results there may
-  differ slightly; deck runs are still to do.
+- **Hardware.** Accuracy and times were scored on the PC at Q8 (RTX 3070). The deck runs the RKLLM `W8A8_G128`
+  files on the RK3588 NPU: accuracy there hasn't been re-scored, and full answer times there haven't been measured.
+  The measured NPU decode rates are 6.7 tokens/s (1.7B) and 3.1 tokens/s (4B).
 - **Long shots.** Two of the 10 fixes (a gas cap clearing a fuel-rail code, an eccentric shaft sensor behind a
   single-cylinder misfire) are nearly unreachable from the symptoms. A few models reached the BMW one through a valve cover gasket or the eccentric shaft sensor named on a PARTS line; nobody found the gas cap.
 
